@@ -1,0 +1,16 @@
+# Build artifacts
+/bin/
+/dist/
+*.exe
+*.test
+*.out
+/blockchain-go
+
+# Editor/OS cruft
+.DS_Store
+.vscode/
+.idea/
+
+# Env/secrets — never commit these
+.env
+*.pem
