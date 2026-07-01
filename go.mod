@@ -1,3 +1,3 @@
-module github.com/divyansh-audi/blockchain-go
+module github.com/0xeloanxiety/blockchain-go
 
 go 1.26.3

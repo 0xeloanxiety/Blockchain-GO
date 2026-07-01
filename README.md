@@ -6,7 +6,7 @@ A blockchain implemented from scratch in Go, built while learning Go and working
 
 ```
 blockchain-go/
-├── go.mod                     # module: github.com/divyansh-audi/blockchain-go
+├── go.mod                     # module: github.com/0xeloanxiety/blockchain-go
 ├── cmd/blockchain-go/main.go  # CLI entrypoint — wires the blockchain package together
 └── blockchain/                # core package: Block, Blockchain, proof-of-work, transactions
 ```
