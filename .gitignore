@@ -4,7 +4,7 @@
 *.exe
 *.test
 *.out
-/blockchain-go
+cmd/blockchain-go/blockchain-go
 
 # Editor/OS cruft
 .DS_Store
