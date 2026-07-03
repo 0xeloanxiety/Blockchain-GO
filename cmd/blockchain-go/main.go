@@ -2,38 +2,37 @@
 package main
 
 import (
-	"github.com/0xeloanxiety/blockchain-go/blockchain"
 	"fmt"
-	// "crypto/sha256"
+	"log"
+
+	"github.com/0xeloanxiety/blockchain-go/blockchain"
+	bolt "go.etcd.io/bbolt"
 )
 
 func main() {
-	// genesisBlock := blockchain.NewBlock("Genesis Block", []byte{})
-	// blockOne := blockchain.NewBlock("BlockOne", genesisBlock.Hash)
-	// blockTwo := blockchain.NewBlock("BlockTwo", blockOne.Hash)
 
-	// genesisBlock.PrintHashAndPrevHash(0)
-	// blockOne.PrintHashAndPrevHash(1)
-	// blockTwo.PrintHashAndPrevHash(2)
+	db, err := bolt.Open("blockchain.db", 0600, nil)
+	if err != nil {
+		log.Fatal(err)
+	}
 
-	// val0:=blockchain.NewProofOfWork(genesisBlock).Validate()
-	// val1:=blockchain.NewProofOfWork(blockOne).Validate()
-	// val2:=blockchain.NewProofOfWork(blockTwo).Validate()
+	defer db.Close()
 
-	// fmt.Printf("Validation for 0 :%v\nValidation for 1 :%v\nValidation for 2 :%v",val0,val1,val2)
+	bc, err := blockchain.LoadFromDB(db)
+	if err != nil {
+		bc = blockchain.NewBlockchain()
+		bc.AddBlock("Second Block")
+		bc.AddBlock("First Block")
+	} else {
+		bc.AddBlock("NewBlock")
+	}
 
-	bc:=blockchain.NewBlockchain()
-	bc.AddBlock("First Block")
-	bc.AddBlock("Second Block")
+	if err := bc.SaveToDB(db); err != nil {
+		log.Fatal(err)
+	}
 
 	for i, block := range bc.Blocks(){
 		block.PrintHashAndPrevHash(int64(i))
-		// if i==1{// when altered
-		// 	newHashData:= block.Hash[1:]
-		// 	newHash:=sha256.Sum256(newHashData)
-		// 	block.Hash=newHash[:]
-		// 	block.PrintHashAndPrevHash(int64(1))
-		// }
 	}
 
 	validBlockchain:= bc.IsValid()

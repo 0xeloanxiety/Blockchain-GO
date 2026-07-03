@@ -14,3 +14,5 @@ cmd/blockchain-go/blockchain-go
 # Env/secrets — never commit these
 .env
 *.pem
+
+blockchain.db
