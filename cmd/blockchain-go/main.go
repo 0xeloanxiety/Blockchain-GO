@@ -2,7 +2,6 @@
 package main
 
 import (
-	"fmt"
 	"log"
 
 	"github.com/0xeloanxiety/blockchain-go/blockchain"
@@ -21,20 +20,10 @@ func main() {
 	bc, err := blockchain.LoadFromDB(db)
 	if err != nil {
 		bc = blockchain.NewBlockchain()
-		bc.AddBlock("Second Block")
-		bc.AddBlock("First Block")
-	} else {
-		bc.AddBlock("NewBlock")
-	}
-
-	if err := bc.SaveToDB(db); err != nil {
-		log.Fatal(err)
-	}
-
-	for i, block := range bc.Blocks(){
-		block.PrintHashAndPrevHash(int64(i))
-	}
-
-	validBlockchain:= bc.IsValid()
-	fmt.Printf(" Validity of Blockchain: %v", validBlockchain)
+		if err:=bc.SaveToDB(db);err!=nil{
+			log.Fatal(err)
+		}
+	} 
+	cli:= CLI{bc,db}
+	cli.Run()
 }

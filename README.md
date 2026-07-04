@@ -21,4 +21,4 @@ go run ./cmd/blockchain-go
 
 ## Status
 
-Following the lessons in [`../lessons/`](../lessons/). See lesson 1 for the current milestone (Block struct + hashing).
+Following the lessons in [`../lessons/`](../lessons/). See lesson 6 for the current milestone (CLI with `addblock`/`printchain`).
