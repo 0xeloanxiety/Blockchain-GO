@@ -19,7 +19,7 @@ func main() {
 
 	bc, err := blockchain.LoadFromDB(db)
 	if err != nil {
-		bc = blockchain.NewBlockchain()
+		bc = blockchain.CreateBlockchain("genisi-address")
 		if err:=bc.SaveToDB(db);err!=nil{
 			log.Fatal(err)
 		}

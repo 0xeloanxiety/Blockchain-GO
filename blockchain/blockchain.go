@@ -10,14 +10,15 @@ type Blockchain struct {
 
 //NewBlockchain, AddBlock, Blocks(), and IsValid()
 
-func NewBlockchain() *Blockchain{
-	genesis:=NewBlock("Genesis Block",[]byte{})
+func CreateBlockchain(add string) *Blockchain{
+	fTrans:=NewCoinbaseTX(add,"")
+	genesis:=NewBlock([]*Transaction{fTrans},[]byte{})
 	return &Blockchain{[]*Block{genesis}}
 }
 
-func (bc *Blockchain) AddBlock(data string){
+func (bc *Blockchain) MineBlock(transactions []*Transaction){
 	prevBlock:= bc.blocks[len(bc.blocks)-1]
-	newBlock:=NewBlock(data,prevBlock.Hash)
+	newBlock:=NewBlock(transactions,prevBlock.Hash)
 	bc.blocks=append(bc.blocks,newBlock)
 }
 

@@ -28,8 +28,8 @@ func (cli *CLI) validateArgs() {
     }
 }
 
-func (cli *CLI) addBlock(data string){
-	cli.bc.AddBlock(data)
+func (cli *CLI) addBlock(transactions []*blockchain.Transaction){
+	cli.bc.MineBlock(transactions)
 	if err:= cli.bc.SaveToDB(cli.db);err!=nil{
 		log.Fatal(err)
 	}
@@ -47,17 +47,17 @@ func (cli *CLI) printChain(){
 func (cli *CLI) Run(){
 	cli.validateArgs()
 
-	addBlockCmd := flag.NewFlagSet("addblock", flag.ExitOnError)
+	// addBlockCmd := flag.NewFlagSet("addblock", flag.ExitOnError)
 	printChainCmd := flag.NewFlagSet("printchain", flag.ExitOnError)	
 
-	addBlockData := addBlockCmd.String("data", "", "Block data")
+	// addBlockData := addBlockCmd.String("data", "", "Block data")
 
 	switch os.Args[1]{
-	case "addblock":
-		err:=addBlockCmd.Parse(os.Args[2:])
-		if err!=nil{
-			os.Exit(1)
-		}
+	// case "addblock":
+	// 	err:=addBlockCmd.Parse(os.Args[2:])
+	// 	if err!=nil{
+	// 		os.Exit(1)
+	// 	}
 	case "printchain":
 		err:=printChainCmd.Parse(os.Args[2:])
 		if err!=nil {
@@ -68,13 +68,13 @@ func (cli *CLI) Run(){
 		os.Exit(1)
 	}
 	
-	if addBlockCmd.Parsed(){
-		if *addBlockData==""{
-			addBlockCmd.Usage()
-			os.Exit(1)
-		}
-		cli.addBlock(*addBlockData)
-	}
+	// if addBlockCmd.Parsed(){
+	// 	if *addBlockData==""{
+	// 		addBlockCmd.Usage()
+	// 		os.Exit(1)
+	// 	}
+	// 	cli.addBlock(*addBlockData)
+	// }
 
 	if printChainCmd.Parsed(){
 		cli.printChain()
