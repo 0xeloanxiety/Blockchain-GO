@@ -2,6 +2,7 @@ package blockchain
 
 import (
 	"bytes"
+	"encoding/hex"
 )
 
 type Blockchain struct {
@@ -38,4 +39,82 @@ func (bc *Blockchain) IsValid() bool{
 		}
 	}
 	return true
+}
+
+func (bc *Blockchain) FindUnspentTransactions(add string) []Transaction{
+	var unspentTXs []Transaction
+	spentTXOs:= make(map[string][]int)
+
+	blocks:=bc.Blocks()
+	for i:=len(blocks)-1;i>=0;i--{//backward traversal to avoid over-count
+		block:= blocks[i]
+		
+		for j:= len(block.Transactions)-1;j>=0;j--{// to avoid over-count inside the block
+			tx:=block.Transactions[j]
+			txID:=hex.EncodeToString(tx.ID)
+
+			OuterLoop:
+				for outId, out:= range tx.Vout{
+					if spentTXOs[txID]!=nil {
+						for _,spentOut:=range spentTXOs[txID]{
+							if spentOut==outId{
+								continue OuterLoop
+							}
+						}
+					}
+
+					if out.CanBeUnlockedWith(add){
+						unspentTXs=append(unspentTXs,*tx)
+					}
+				}
+				if !tx.IsCoinbase(){
+					for _,in := range tx.Vin{
+						if in.CanUnlockOutputWith(add){
+							inTxID:=hex.EncodeToString(in.Txid)
+							spentTXOs[inTxID]=append(spentTXOs[inTxID],in.Vout)
+						}
+					}
+				}
+		}
+	}
+	return unspentTXs
+} 
+
+func (bc *Blockchain) FindUTXO(address string) []TxOutput {
+    var UTXOs []TxOutput
+    unspentTransactions := bc.FindUnspentTransactions(address)
+
+    for _, tx := range unspentTransactions {
+        for _, out := range tx.Vout {
+            if out.CanBeUnlockedWith(address) {
+                UTXOs = append(UTXOs, out)
+            }
+        }
+    }
+
+    return UTXOs
+}
+
+func (bc *Blockchain) FindSpendableOutputs(address string, amount int) (int, map[string][]int) {
+    unspentOutputs := make(map[string][]int)
+    unspentTXs := bc.FindUnspentTransactions(address)
+    accumulated := 0
+
+	Work:
+		for _, tx := range unspentTXs {
+			txID := hex.EncodeToString(tx.ID)
+
+			for outIdx, out := range tx.Vout {
+				if out.CanBeUnlockedWith(address) && accumulated < amount {
+					accumulated += out.Value
+					unspentOutputs[txID] = append(unspentOutputs[txID], outIdx)
+
+					if accumulated >= amount {
+						break Work
+					}
+				}
+			}
+		}
+
+    return accumulated, unspentOutputs
 }

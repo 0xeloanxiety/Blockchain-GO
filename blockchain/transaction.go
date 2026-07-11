@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"bytes"
 	"encoding/gob"
+	"encoding/hex"
 	"crypto/sha256"
 	"log"
 )
@@ -58,4 +59,46 @@ func (tx *Transaction) SetID(){
 
 	hash:=sha256.Sum256(comibedBytes)
 	tx.ID=hash[:]
+}
+
+func (out *TxOutput) CanBeUnlockedWith(unlockingData string) bool {
+    return out.ScriptPubKey == unlockingData
+}
+
+func (in *TxInput) CanUnlockOutputWith(unlockingData string) bool {
+    return in.ScriptSig == unlockingData
+}
+
+func (tx Transaction) IsCoinbase() bool {
+    return len(tx.Vin) == 1 && len(tx.Vin[0].Txid) == 0 && tx.Vin[0].Vout == -1
+}
+
+func NewUTXOTransaction(from, to string, amount int, bc *Blockchain) *Transaction {
+    var inputs []TxInput
+    var outputs []TxOutput
+
+    acc, validOutputs := bc.FindSpendableOutputs(from, amount)
+    if acc < amount {
+        log.Panic("ERROR: Not enough funds")
+    }
+
+    for txid, outs := range validOutputs {
+        txID, err := hex.DecodeString(txid)
+        if err != nil {
+            log.Panic(err)
+        }
+        for _, out := range outs {
+            inputs = append(inputs, TxInput{txID, out, from})
+        }
+    }
+
+    outputs = append(outputs, TxOutput{amount, to})
+    if acc > amount {
+        outputs = append(outputs, TxOutput{acc - amount, from}) //change to `from`
+    }
+
+    tx := Transaction{nil, inputs, outputs}
+    tx.SetID()
+
+    return &tx
 }

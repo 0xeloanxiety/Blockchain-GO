@@ -17,8 +17,9 @@ type CLI struct {
 
 func (cli *CLI) printUsage() {
     fmt.Println("Usage:")
-    fmt.Println("  addblock -data BLOCK_DATA   add a block to the blockchain")
+    fmt.Println("  getBalance -address ADDRESS shows the balance of ADDRESS")
     fmt.Println("  printchain                  print all blocks of the blockchain")
+	fmt.Println("  sendT -from ADDRESS -to ADDRESS -amount VALUE  from which ADDRESS, to which ADDRESS and how much AMOUNT")
 }
 
 func (cli *CLI) validateArgs() {
@@ -26,6 +27,24 @@ func (cli *CLI) validateArgs() {
         cli.printUsage()
         os.Exit(1)
     }
+}
+
+func (cli *CLI) getBalance(address string) {
+    balance := 0
+    UTXOs := cli.bc.FindUTXO(address)
+    for _, out := range UTXOs {
+        balance += out.Value
+    }
+    fmt.Printf("Balance of '%s': %d\n", address, balance)
+}
+
+func (cli *CLI) send(from, to string, amount int) {// adding block for a single transaction 
+    tx := blockchain.NewUTXOTransaction(from, to, amount, cli.bc)
+    cli.bc.MineBlock([]*blockchain.Transaction{tx})
+    if err := cli.bc.SaveToDB(cli.db); err != nil {
+        log.Fatal(err)
+    }
+    fmt.Println("Success!")
 }
 
 func (cli *CLI) addBlock(transactions []*blockchain.Transaction){
@@ -49,6 +68,14 @@ func (cli *CLI) Run(){
 
 	// addBlockCmd := flag.NewFlagSet("addblock", flag.ExitOnError)
 	printChainCmd := flag.NewFlagSet("printchain", flag.ExitOnError)	
+	getBalanceCmd:= flag.NewFlagSet("getBalance",flag.ExitOnError)
+	sendTxCmd:=flag.NewFlagSet("sendT",flag.ExitOnError)
+
+	getBalanceData:=getBalanceCmd.String("address","","BalanceOf()")//flagName, defaultValue, description
+
+	sendTxFrom:=sendTxCmd.String("from","","sending address")
+	sendTxTo:= sendTxCmd.String("to","","recipient address")
+	sendTxAmount:=sendTxCmd.Int("amount",0,"Value to Send")
 
 	// addBlockData := addBlockCmd.String("data", "", "Block data")
 
@@ -61,6 +88,16 @@ func (cli *CLI) Run(){
 	case "printchain":
 		err:=printChainCmd.Parse(os.Args[2:])
 		if err!=nil {
+			os.Exit(1)
+		}
+	case "getBalance":
+		err:=getBalanceCmd.Parse(os.Args[2:])
+		if err!=nil{
+			os.Exit(1)
+		}
+	case "sendT":
+		err:=sendTxCmd.Parse(os.Args[2:])
+		if err!=nil{
 			os.Exit(1)
 		}
 	default:
@@ -78,5 +115,21 @@ func (cli *CLI) Run(){
 
 	if printChainCmd.Parsed(){
 		cli.printChain()
+	}
+
+	if getBalanceCmd.Parsed(){
+		if *getBalanceData==""{
+			getBalanceCmd.Usage()
+			os.Exit(1)
+		}
+		cli.getBalance(*getBalanceData)
+	}
+
+	if sendTxCmd.Parsed(){
+		if *sendTxFrom == "" || *sendTxTo == "" || *sendTxAmount <= 0 {
+			sendTxCmd.Usage()
+			os.Exit(1)
+		}
+		cli.send(*sendTxFrom,*sendTxTo,*sendTxAmount)
 	}
 }
