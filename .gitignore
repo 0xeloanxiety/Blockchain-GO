@@ -16,3 +16,4 @@ cmd/blockchain-go/blockchain-go
 *.pem
 
 blockchain.db
+/blockchainBin
