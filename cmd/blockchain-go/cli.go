@@ -20,6 +20,7 @@ func (cli *CLI) printUsage() {
     fmt.Println("  getBalance -address ADDRESS shows the balance of ADDRESS")
     fmt.Println("  printchain                  print all blocks of the blockchain")
 	fmt.Println("  sendT -from ADDRESS -to ADDRESS -amount VALUE  from which ADDRESS, to which ADDRESS and how much AMOUNT")
+	fmt.Println("  createWallet                  creates a new wallet")
 }
 
 func (cli *CLI) validateArgs() {
@@ -63,6 +64,14 @@ func (cli *CLI) printChain(){
 	fmt.Printf(" Validity of Blockchain: %t", validBlockchain)
 }
 
+func (cli *CLI) createWallet(){
+	wallets,_:=blockchain.NewWallets()
+	address:=wallets.CreateWallet()
+
+	wallets.SaveToFile("wallet.dat")
+	fmt.Printf("Your new address: %s\n",address)
+}
+
 func (cli *CLI) Run(){
 	cli.validateArgs()
 
@@ -70,6 +79,7 @@ func (cli *CLI) Run(){
 	printChainCmd := flag.NewFlagSet("printchain", flag.ExitOnError)	
 	getBalanceCmd:= flag.NewFlagSet("getBalance",flag.ExitOnError)
 	sendTxCmd:=flag.NewFlagSet("sendT",flag.ExitOnError)
+	createWalletCmd:=flag.NewFlagSet("createWallet",flag.ExitOnError)
 
 	getBalanceData:=getBalanceCmd.String("address","","BalanceOf()")//flagName, defaultValue, description
 
@@ -97,6 +107,11 @@ func (cli *CLI) Run(){
 		}
 	case "sendT":
 		err:=sendTxCmd.Parse(os.Args[2:])
+		if err!=nil{
+			os.Exit(1)
+		}
+	case "createWallet":
+		err:=createWalletCmd.Parse(os.Args[2:])
 		if err!=nil{
 			os.Exit(1)
 		}
@@ -131,5 +146,9 @@ func (cli *CLI) Run(){
 			os.Exit(1)
 		}
 		cli.send(*sendTxFrom,*sendTxTo,*sendTxAmount)
+	}
+
+	if createWalletCmd.Parsed(){
+		cli.createWallet()
 	}
 }
