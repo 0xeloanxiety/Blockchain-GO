@@ -44,7 +44,7 @@ func (ws *Wallets) GetAddresses()[]string{
 
 func (ws *Wallets) LoadFromFile(file string)error {
 	if _,err:=os.Stat(file);os.IsNotExist(err){
-		return err
+		return nil
 	}
 
 	fileContent,err:=os.ReadFile(file)

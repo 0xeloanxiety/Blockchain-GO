@@ -9,18 +9,19 @@ import (
 	"log"
 )
 
-const subsidy=10
+const subsidy=100
 
 // In the UTXO format of accounting, we use these floating types to determine the total balance of each account 
 type TxOutput struct{
 	Value int // the value of this bill (like a cash bill)
-	ScriptPubKey string// the adress of the owner 
+	PubKeyHash []byte// the public key hash 
 }
 
 type TxInput struct {
 	Txid []byte// this is basically a reference to a previous transaction 
 	Vout int	// this is the index in the Vout slice of that previous transaction, ex if in the previous tx, ouput was Alice :10, Bob: 5, and if bob is sending this input and Vout will be 1 here (index of that transaction's Vout slice)
-	ScriptSig string //signature in the real implementation or a script 
+	Signature []byte //signature in the real implementation or a script 
+	PubKey []byte // the raw public key of the spender
 }
 
 type Transaction struct{
@@ -34,8 +35,8 @@ func NewCoinbaseTX(to, data string) *Transaction{
 		data =fmt.Sprintf("Reward to '%s'",to)
 	}
 
-	txin:= TxInput{[]byte{},-1,data}
-	txout:=TxOutput{subsidy,to}
+	txin:= TxInput{[]byte{},-1,[]byte{},[]byte{}}
+	txout:=*NewTXOutput(subsidy,to)
 
 	tx:= Transaction{nil,[]TxInput{txin},[]TxOutput{txout}}
 	tx.SetID()
@@ -61,12 +62,12 @@ func (tx *Transaction) SetID(){
 	tx.ID=hash[:]
 }
 
-func (out *TxOutput) CanBeUnlockedWith(unlockingData string) bool {
-    return out.ScriptPubKey == unlockingData
+func (out *TxOutput) CanBeUnlockedWith(pubKeyHash []byte) bool {
+    return out.IsLockedWithKey(pubKeyHash)
 }
 
-func (in *TxInput) CanUnlockOutputWith(unlockingData string) bool {
-    return in.ScriptSig == unlockingData
+func (in *TxInput) CanUnlockOutputWith(pubKeyHash []byte) bool {
+    return in.UsesKey(pubKeyHash)
 }
 
 func (tx Transaction) IsCoinbase() bool {
@@ -77,7 +78,11 @@ func NewUTXOTransaction(from, to string, amount int, bc *Blockchain) *Transactio
     var inputs []TxInput
     var outputs []TxOutput
 
-    acc, validOutputs := bc.FindSpendableOutputs(from, amount)
+	wallets,_:=NewWallets()
+	walletFrom:= wallets.GetWallet(from)
+
+	pubKeyHash:= HashPublicKey(walletFrom.PublicKey)
+	acc, validOutputs := bc.FindSpendableOutputs(pubKeyHash, amount)
     if acc < amount {
         log.Panic("ERROR: Not enough funds")
     }
@@ -88,17 +93,54 @@ func NewUTXOTransaction(from, to string, amount int, bc *Blockchain) *Transactio
             log.Panic(err)
         }
         for _, out := range outs {
-            inputs = append(inputs, TxInput{txID, out, from})
+            inputs = append(inputs, TxInput{txID, out, []byte{},walletFrom.PublicKey})
         }
     }
 
-    outputs = append(outputs, TxOutput{amount, to})
+    outputs = append(outputs, *NewTXOutput(amount, to))
     if acc > amount {
-        outputs = append(outputs, TxOutput{acc - amount, from}) //change to `from`
+        outputs = append(outputs, *NewTXOutput(acc - amount, from)) //change to `from`
     }
 
     tx := Transaction{nil, inputs, outputs}
     tx.SetID()
 
     return &tx
+}
+
+func (out *TxOutput) Lock(address []byte) {
+    pubKeyHash := Base58Decode(address)
+    pubKeyHash = pubKeyHash[1 : len(pubKeyHash)-addressChecksumLen] // drop version + checksum
+    out.PubKeyHash = pubKeyHash
+}
+
+func ValidateAddress(address string) bool {
+    pubKeyHash := Base58Decode([]byte(address))
+    if len(pubKeyHash) != 25 {
+        return false
+    }
+    actualChecksum := pubKeyHash[len(pubKeyHash)-addressChecksumLen:]
+    version := pubKeyHash[0]
+    targetChecksum := checksum(append([]byte{version}, pubKeyHash[1:len(pubKeyHash)-addressChecksumLen]...))
+    return bytes.Equal(actualChecksum, targetChecksum)
+}
+
+
+func (out *TxOutput) IsLockedWithKey(pubKeyHash []byte) bool {
+    return bytes.Equal(out.PubKeyHash, pubKeyHash)
+}
+
+func NewTXOutput(value int, address string) *TxOutput{	
+	validAdd:= ValidateAddress(address)
+	if !validAdd{
+		log.Panic("Address checksum validation did not passed")
+	}
+	txo:= &TxOutput{value,nil}
+	txo.Lock([]byte(address))
+	return txo
+}
+
+func (in *TxInput) UsesKey(pubKeyHash []byte) bool{
+	hashPubKey:=HashPublicKey(in.PubKey)
+	return bytes.Equal(pubKeyHash,hashPubKey)
 }

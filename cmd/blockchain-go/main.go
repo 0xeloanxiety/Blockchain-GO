@@ -3,6 +3,7 @@ package main
 
 import (
 	"log"
+	"fmt"
 
 	"github.com/0xeloanxiety/blockchain-go/blockchain"
 	bolt "go.etcd.io/bbolt"
@@ -17,9 +18,18 @@ func main() {
 
 	defer db.Close()
 
+	
 	bc, err := blockchain.LoadFromDB(db)
 	if err != nil {
-		bc = blockchain.CreateBlockchain("genesis-address")
+		wallets, werr := blockchain.NewWallets()
+		if werr!=nil{
+			log.Fatal(werr)
+		}
+		address := wallets.CreateWallet()
+		wallets.SaveToFile("wallet.dat")
+		fmt.Printf("Genesis address: %s\n", address)
+		
+		bc = blockchain.CreateBlockchain(address)
 		if err:=bc.SaveToDB(db);err!=nil{
 			log.Fatal(err)
 		}

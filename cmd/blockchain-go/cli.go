@@ -21,6 +21,7 @@ func (cli *CLI) printUsage() {
     fmt.Println("  printchain                  print all blocks of the blockchain")
 	fmt.Println("  sendT -from ADDRESS -to ADDRESS -amount VALUE  from which ADDRESS, to which ADDRESS and how much AMOUNT")
 	fmt.Println("  createWallet                  creates a new wallet")
+	fmt.Println("  listAddresses               lists all the address created from wallet.dat")
 }
 
 func (cli *CLI) validateArgs() {
@@ -32,7 +33,9 @@ func (cli *CLI) validateArgs() {
 
 func (cli *CLI) getBalance(address string) {
     balance := 0
-    UTXOs := cli.bc.FindUTXO(address)
+	pubKeyHash := blockchain.Base58Decode([]byte(address))
+    pubKeyHash = pubKeyHash[1 : len(pubKeyHash)-4]
+    UTXOs := cli.bc.FindUTXO(pubKeyHash)
     for _, out := range UTXOs {
         balance += out.Value
     }
@@ -65,11 +68,29 @@ func (cli *CLI) printChain(){
 }
 
 func (cli *CLI) createWallet(){
-	wallets,_:=blockchain.NewWallets()
+	wallets,err:=blockchain.NewWallets()
+	if err!=nil{
+		log.Fatal(err)
+	}
 	address:=wallets.CreateWallet()
 
 	wallets.SaveToFile("wallet.dat")
 	fmt.Printf("Your new address: %s\n",address)
+}
+
+func (cli *CLI) listAddresses() {
+      wallets, err := blockchain.NewWallets()
+      if err != nil {
+        	log.Fatal(err)
+      }
+      addresses := wallets.GetAddresses()
+      if len(addresses) == 0 {
+            fmt.Println("No wallets yet. Run createWallet first.")
+            return
+      }
+      for _, address := range addresses {
+            fmt.Println(address)
+      }
 }
 
 func (cli *CLI) Run(){
@@ -80,6 +101,7 @@ func (cli *CLI) Run(){
 	getBalanceCmd:= flag.NewFlagSet("getBalance",flag.ExitOnError)
 	sendTxCmd:=flag.NewFlagSet("sendT",flag.ExitOnError)
 	createWalletCmd:=flag.NewFlagSet("createWallet",flag.ExitOnError)
+	listAddressesCmd := flag.NewFlagSet("listAddresses", flag.ExitOnError)
 
 	getBalanceData:=getBalanceCmd.String("address","","BalanceOf()")//flagName, defaultValue, description
 
@@ -115,6 +137,11 @@ func (cli *CLI) Run(){
 		if err!=nil{
 			os.Exit(1)
 		}
+	case "listAddresses":
+		err:= listAddressesCmd.Parse(os.Args[2:])
+		if err!=nil{
+			os.Exit(1)
+		}
 	default:
 		cli.printUsage();
 		os.Exit(1)
@@ -130,6 +157,10 @@ func (cli *CLI) Run(){
 
 	if printChainCmd.Parsed(){
 		cli.printChain()
+	}
+
+	if listAddressesCmd.Parsed(){
+		cli.listAddresses()
 	}
 
 	if getBalanceCmd.Parsed(){
