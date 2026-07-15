@@ -3,6 +3,9 @@ package blockchain
 import (
 	"bytes"
 	"encoding/hex"
+	"errors"
+	"crypto/ecdsa"
+	"log"
 )
 
 type Blockchain struct {
@@ -18,6 +21,12 @@ func CreateBlockchain(add string) *Blockchain{
 }
 
 func (bc *Blockchain) MineBlock(transactions []*Transaction){
+	for _,tx := range transactions{
+		// tx.Vin[0].Signature[0] ^= 0xFF this confirms that the transaction fails in case of wrong signature
+		if !tx.IsCoinbase(){
+			bc.VerifyTransaction(tx)
+		}
+	}
 	prevBlock:= bc.blocks[len(bc.blocks)-1]
 	newBlock:=NewBlock(transactions,prevBlock.Hash)
 	bc.blocks=append(bc.blocks,newBlock)
@@ -117,4 +126,44 @@ func (bc *Blockchain) FindSpendableOutputs(pubKeyHash []byte, amount int) (int, 
 		}
 
     return accumulated, unspentOutputs
+}
+
+
+func (bc *Blockchain) FindTransaction(ID []byte)(Transaction,error){
+	for _,block := range bc.Blocks(){
+		for _,tx:= range block.Transactions{
+			if bytes.Equal(tx.ID,ID){
+				return *tx,nil
+			}
+		}
+	}
+	return Transaction{},errors.New("Transaction is not found")
+}
+
+
+func (bc *Blockchain) SignTransaction(tx *Transaction, privKey ecdsa.PrivateKey){
+	prevTXs:= make(map[string]Transaction)
+	for _,vin:= range tx.Vin{
+		prevTx,err:= bc.FindTransaction(vin.Txid)
+		if err!=nil{
+			log.Panic(err)
+		}
+		prevTXs[hex.EncodeToString(prevTx.ID)]=prevTx
+	}
+	tx.Sign(privKey,prevTXs)
+}
+
+func (bc *Blockchain) VerifyTransaction(tx *Transaction){
+	prevTXs:= make(map[string]Transaction)
+	for _,vin:= range tx.Vin{
+		prevTX,err:=bc.FindTransaction(vin.Txid)
+		if err!=nil{
+			log.Panic(err)
+		}
+		prevTXs[hex.EncodeToString(prevTX.ID)]=prevTX
+	}
+	if !tx.Verify(prevTXs){
+		log.Panic("ERROR: Invalid transaction, Verification Failed")
+	}
+		
 }

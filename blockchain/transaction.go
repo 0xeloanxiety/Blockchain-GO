@@ -6,6 +6,10 @@ import (
 	"encoding/gob"
 	"encoding/hex"
 	"crypto/sha256"
+	"crypto/ecdsa"
+	"crypto/rand"
+	"crypto/elliptic"
+	"math/big"
 	"log"
 )
 
@@ -44,7 +48,7 @@ func NewCoinbaseTX(to, data string) *Transaction{
 	return &tx
 }
 
-func (tx *Transaction) SetID(){
+func (tx *Transaction) Hash() []byte{
 	var buf bytes.Buffer
 	enc:= gob.NewEncoder(&buf)
 
@@ -59,7 +63,11 @@ func (tx *Transaction) SetID(){
 	comibedBytes:=buf.Bytes()
 
 	hash:=sha256.Sum256(comibedBytes)
-	tx.ID=hash[:]
+	return hash[:]
+}
+
+func (tx *Transaction) SetID(){
+	tx.ID= tx.Hash()
 }
 
 func (out *TxOutput) CanBeUnlockedWith(pubKeyHash []byte) bool {
@@ -105,6 +113,8 @@ func NewUTXOTransaction(from, to string, amount int, bc *Blockchain) *Transactio
     tx := Transaction{nil, inputs, outputs}
     tx.SetID()
 
+	bc.SignTransaction(&tx,walletFrom.PrivateKey)
+
     return &tx
 }
 
@@ -143,4 +153,75 @@ func NewTXOutput(value int, address string) *TxOutput{
 func (in *TxInput) UsesKey(pubKeyHash []byte) bool{
 	hashPubKey:=HashPublicKey(in.PubKey)
 	return bytes.Equal(pubKeyHash,hashPubKey)
+}
+
+func (tx *Transaction) TrimmedCopy() Transaction{
+	var inputs []TxInput
+	var outputs []TxOutput
+
+	for _,vin := range tx.Vin{
+		inputs = append(inputs, TxInput{vin.Txid,vin.Vout, nil,nil})
+	}
+
+	for _,vout := range tx.Vout{
+		outputs = append(outputs, TxOutput{vout.Value,vout.PubKeyHash}) 
+	}
+
+	return Transaction{tx.ID, inputs,outputs}
+}
+
+func (tx *Transaction) Sign(privKey ecdsa.PrivateKey, prevTXs map[string]Transaction){
+	if tx.IsCoinbase(){
+		return 
+	}
+
+	txCopy:= tx.TrimmedCopy()
+
+	for inputID,vin:= range txCopy.Vin{
+		prevTx:= prevTXs[hex.EncodeToString(vin.Txid)]
+		txCopy.Vin[inputID].Signature = nil // isn't this thing was nil before ?
+		txCopy.Vin[inputID].PubKey= prevTx.Vout[vin.Vout].PubKeyHash
+
+		dataToSign := txCopy.Hash()
+
+		r,s,err:= ecdsa.Sign(rand.Reader,&privKey,dataToSign)
+		if err!=nil{
+			log.Panic(err)
+		}
+
+		signature:= append(r.Bytes(),s.Bytes()...)
+
+		tx.Vin[inputID].Signature=signature
+		txCopy.Vin[inputID].PubKey=nil// how can this accident happn but ?
+	}
+}
+
+func (tx *Transaction) Verify(prevTXs map[string]Transaction)bool{
+	if tx.IsCoinbase() {
+		return true
+	}
+
+	txCopy:= tx.TrimmedCopy()
+	curve:= elliptic.P256()
+
+	for inputId,vin:= range tx.Vin{
+		prevTx := prevTXs[hex.EncodeToString(vin.Txid)]
+        txCopy.Vin[inputId].Signature = nil// isn't this thing already nil?
+        txCopy.Vin[inputId].PubKey = prevTx.Vout[vin.Vout].PubKeyHash
+
+        dataToVerify := txCopy.Hash()
+
+		r := new(big.Int).SetBytes(vin.Signature[:len(vin.Signature)/2])
+        s := new(big.Int).SetBytes(vin.Signature[len(vin.Signature)/2:])
+        x := new(big.Int).SetBytes(vin.PubKey[:len(vin.PubKey)/2])
+        y := new(big.Int).SetBytes(vin.PubKey[len(vin.PubKey)/2:])
+
+		rawPubKey := ecdsa.PublicKey{Curve: curve, X: x, Y: y}
+        if !ecdsa.Verify(&rawPubKey, dataToVerify, r, s) {
+            return false
+        }
+        txCopy.Vin[inputId].PubKey = nil
+	}
+
+	return true
 }
