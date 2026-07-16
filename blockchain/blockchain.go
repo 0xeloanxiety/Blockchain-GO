@@ -6,6 +6,7 @@ import (
 	"errors"
 	"crypto/ecdsa"
 	"log"
+	"fmt"
 )
 
 type Blockchain struct {
@@ -20,16 +21,31 @@ func CreateBlockchain(add string) *Blockchain{
 	return &Blockchain{[]*Block{genesis}}
 }
 
-func (bc *Blockchain) MineBlock(transactions []*Transaction){
+func (bc *Blockchain) MineBlock(transactions []*Transaction)error{
+	spent:=bc.spentOutpoints()
+
 	for _,tx := range transactions{
-		// tx.Vin[0].Signature[0] ^= 0xFF this confirms that the transaction fails in case of wrong signature
-		if !tx.IsCoinbase(){
-			bc.VerifyTransaction(tx)
+		if tx.IsCoinbase(){
+			continue
 		}
+		
+		if err:=bc.VerifyTransaction(tx);err!=nil{
+			return err
+		}
+
+		for _,vin := range tx.Vin{
+			key:= outpointKey(vin.Txid,vin.Vout)
+			if spent[key]{
+				return fmt.Errorf("double-spend: output %s already spent,",key)
+			}
+			spent[key]=true
+		}
+		
 	}
 	prevBlock:= bc.blocks[len(bc.blocks)-1]
 	newBlock:=NewBlock(transactions,prevBlock.Hash)
 	bc.blocks=append(bc.blocks,newBlock)
+	return nil
 }
 
 func (bc *Blockchain) Blocks() []*Block{
@@ -153,17 +169,37 @@ func (bc *Blockchain) SignTransaction(tx *Transaction, privKey ecdsa.PrivateKey)
 	tx.Sign(privKey,prevTXs)
 }
 
-func (bc *Blockchain) VerifyTransaction(tx *Transaction){
+func (bc *Blockchain) VerifyTransaction(tx *Transaction)error{
 	prevTXs:= make(map[string]Transaction)
 	for _,vin:= range tx.Vin{
 		prevTX,err:=bc.FindTransaction(vin.Txid)
 		if err!=nil{
-			log.Panic(err)
+			return err
 		}
 		prevTXs[hex.EncodeToString(prevTX.ID)]=prevTX
 	}
 	if !tx.Verify(prevTXs){
-		log.Panic("ERROR: Invalid transaction, Verification Failed")
+		return errors.New("ERROR: Invalid transaction, Verification Failed")
 	}
-		
+	return nil
+}
+
+func outpointKey(txid []byte, vout int) string {
+    return fmt.Sprintf("%x:%d", txid, vout)
+}
+
+
+func (bc *Blockchain) spentOutpoints() map[string]bool {
+    spent := make(map[string]bool)
+    for _, block := range bc.Blocks() {
+        for _, tx := range block.Transactions {
+            if tx.IsCoinbase() {
+                continue 
+            }
+            for _, vin := range tx.Vin {
+                spent[outpointKey(vin.Txid, vin.Vout)] = true
+            }
+        }
+    }
+    return spent
 }

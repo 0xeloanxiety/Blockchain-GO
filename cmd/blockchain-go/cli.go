@@ -44,7 +44,10 @@ func (cli *CLI) getBalance(address string) {
 
 func (cli *CLI) send(from, to string, amount int) {// adding block for a single transaction 
     tx := blockchain.NewUTXOTransaction(from, to, amount, cli.bc)
-    cli.bc.MineBlock([]*blockchain.Transaction{tx})
+    err:=cli.bc.MineBlock([]*blockchain.Transaction{tx})
+	if err!=nil{
+		log.Fatal(err)
+	}
     if err := cli.bc.SaveToDB(cli.db); err != nil {
         log.Fatal(err)
     }
@@ -52,7 +55,10 @@ func (cli *CLI) send(from, to string, amount int) {// adding block for a single 
 }
 
 func (cli *CLI) addBlock(transactions []*blockchain.Transaction){
-	cli.bc.MineBlock(transactions)
+	err:=cli.bc.MineBlock(transactions)
+	if err!=nil{
+		log.Fatal(err)
+	}
 	if err:= cli.bc.SaveToDB(cli.db);err!=nil{
 		log.Fatal(err)
 	}
@@ -108,8 +114,8 @@ func (cli *CLI) Run(){
 	sendTxFrom:=sendTxCmd.String("from","","sending address")
 	sendTxTo:= sendTxCmd.String("to","","recipient address")
 	sendTxAmount:=sendTxCmd.Int("amount",0,"Value to Send")
-
 	// addBlockData := addBlockCmd.String("data", "", "Block data")
+
 
 	switch os.Args[1]{
 	// case "addblock":
@@ -129,6 +135,11 @@ func (cli *CLI) Run(){
 		}
 	case "sendT":
 		err:=sendTxCmd.Parse(os.Args[2:])
+		if err!=nil{
+			os.Exit(1)
+		}
+	case "doubleS":
+		err:=doubleSpendCmd.Parse(os.Args[2:])
 		if err!=nil{
 			os.Exit(1)
 		}
