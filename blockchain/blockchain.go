@@ -53,17 +53,21 @@ func (bc *Blockchain) Blocks() []*Block{
 }
 
 func (bc *Blockchain) IsValid() bool{
-	blockSlice:= bc.blocks
-	chainLen:=len(blockSlice)
+	return validateChain(bc.blocks)==nil
+}
+
+
+func validateChain(blocks []*Block) error{
+	chainLen:=len(blocks)
 	for i:=1;i<chainLen;i++{
-		if !bytes.Equal(blockSlice[i].PrevBlockHash,blockSlice[i-1].Hash){
-			return false
+		if !bytes.Equal(blocks[i].PrevBlockHash,blocks[i-1].Hash){
+			return fmt.Errorf("bad link at height %d", i)
 		} 
-		if !NewProofOfWork(blockSlice[i]).Validate(){
-			return false 
+		if !NewProofOfWork(blocks[i]).Validate(){
+			return fmt.Errorf("bad proof-of-work at height %d", i)
 		}
 	}
-	return true
+	return nil
 }
 
 func (bc *Blockchain) FindUnspentTransactions(pubKeyHash []byte) []Transaction{
@@ -203,3 +207,16 @@ func (bc *Blockchain) spentOutpoints() map[string]bool {
     }
     return spent
 }
+
+func (bc *Blockchain) ReplaceChain(newBlocks []*Block) error{
+	if len(newBlocks)<len(bc.blocks){
+		return errors.New("incoming chain is not longer; keeping ours")
+	}
+    if err := validateChain(newBlocks); err != nil {
+        return fmt.Errorf("incoming chain is invalid: %w", err)
+    }
+	
+	bc.blocks=newBlocks
+	return nil
+}
+

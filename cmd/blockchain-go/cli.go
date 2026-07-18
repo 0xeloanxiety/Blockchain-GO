@@ -54,17 +54,6 @@ func (cli *CLI) send(from, to string, amount int) {// adding block for a single 
     fmt.Println("Success!")
 }
 
-func (cli *CLI) addBlock(transactions []*blockchain.Transaction){
-	err:=cli.bc.MineBlock(transactions)
-	if err!=nil{
-		log.Fatal(err)
-	}
-	if err:= cli.bc.SaveToDB(cli.db);err!=nil{
-		log.Fatal(err)
-	}
-	fmt.Println("SUCCESS");
-}
-
 func (cli *CLI) printChain(){
 	for i,block:=range cli.bc.Blocks(){
 		block.PrintHashAndPrevHash(int64(i))
@@ -102,7 +91,6 @@ func (cli *CLI) listAddresses() {
 func (cli *CLI) Run(){
 	cli.validateArgs()
 
-	// addBlockCmd := flag.NewFlagSet("addblock", flag.ExitOnError)
 	printChainCmd := flag.NewFlagSet("printchain", flag.ExitOnError)	
 	getBalanceCmd:= flag.NewFlagSet("getBalance",flag.ExitOnError)
 	sendTxCmd:=flag.NewFlagSet("sendT",flag.ExitOnError)
@@ -114,15 +102,9 @@ func (cli *CLI) Run(){
 	sendTxFrom:=sendTxCmd.String("from","","sending address")
 	sendTxTo:= sendTxCmd.String("to","","recipient address")
 	sendTxAmount:=sendTxCmd.Int("amount",0,"Value to Send")
-	// addBlockData := addBlockCmd.String("data", "", "Block data")
 
 
 	switch os.Args[1]{
-	// case "addblock":
-	// 	err:=addBlockCmd.Parse(os.Args[2:])
-	// 	if err!=nil{
-	// 		os.Exit(1)
-	// 	}
 	case "printchain":
 		err:=printChainCmd.Parse(os.Args[2:])
 		if err!=nil {
@@ -135,11 +117,6 @@ func (cli *CLI) Run(){
 		}
 	case "sendT":
 		err:=sendTxCmd.Parse(os.Args[2:])
-		if err!=nil{
-			os.Exit(1)
-		}
-	case "doubleS":
-		err:=doubleSpendCmd.Parse(os.Args[2:])
 		if err!=nil{
 			os.Exit(1)
 		}
@@ -157,14 +134,6 @@ func (cli *CLI) Run(){
 		cli.printUsage();
 		os.Exit(1)
 	}
-	
-	// if addBlockCmd.Parsed(){
-	// 	if *addBlockData==""{
-	// 		addBlockCmd.Usage()
-	// 		os.Exit(1)
-	// 	}
-	// 	cli.addBlock(*addBlockData)
-	// }
 
 	if printChainCmd.Parsed(){
 		cli.printChain()
