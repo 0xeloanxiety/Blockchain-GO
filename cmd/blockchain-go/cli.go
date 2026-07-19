@@ -130,6 +130,8 @@ func (cli *CLI) Run(){
 		if err!=nil{
 			os.Exit(1)
 		}
+	case "sim":
+		runSim()
 	default:
 		cli.printUsage();
 		os.Exit(1)

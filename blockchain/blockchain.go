@@ -209,14 +209,26 @@ func (bc *Blockchain) spentOutpoints() map[string]bool {
 }
 
 func (bc *Blockchain) ReplaceChain(newBlocks []*Block) error{
+	cloned := make([]*Block, len(newBlocks))
+	for i, b := range newBlocks {
+    	data, err := encodeBlock(b)
+    	if err != nil {
+			return err
+		}
+    	cloned[i], err = decodeBlock(data)   // fresh memory, no shared pointer
+    	if err != nil {
+			return err 
+		}
+	}
+
 	if len(newBlocks)<len(bc.blocks){
 		return errors.New("incoming chain is not longer; keeping ours")
 	}
-    if err := validateChain(newBlocks); err != nil {
+    if err := validateChain(cloned); err != nil {
         return fmt.Errorf("incoming chain is invalid: %w", err)
     }
 	
-	bc.blocks=newBlocks
+	bc.blocks=cloned
 	return nil
 }
 
