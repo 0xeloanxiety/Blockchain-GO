@@ -4,13 +4,26 @@ package main
 import (
 	"log"
 	"fmt"
+	"os"
 
 	"github.com/0xeloanxiety/blockchain-go/blockchain"
 	bolt "go.etcd.io/bbolt"
 )
 
 func main() {
-
+	if len(os.Args) > 1 {
+    	switch os.Args[1] {
+    	case "listen":
+    	    runListen()
+    	    return
+    	case "dial":
+    	    runDial()
+    	    return
+    	case "sim":
+    	    runSim()
+    	    return
+    	}
+	}
 	db, err := bolt.Open("blockchain.db", 0600, nil)
 	if err != nil {
 		log.Fatal(err)

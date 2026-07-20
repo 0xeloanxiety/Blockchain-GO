@@ -221,7 +221,7 @@ func (bc *Blockchain) ReplaceChain(newBlocks []*Block) error{
 		}
 	}
 
-	if len(newBlocks)<len(bc.blocks){
+	if len(newBlocks)<=len(bc.blocks){
 		return errors.New("incoming chain is not longer; keeping ours")
 	}
     if err := validateChain(cloned); err != nil {
