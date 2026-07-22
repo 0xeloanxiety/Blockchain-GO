@@ -6,6 +6,7 @@ import (
     "log"
     "net"
 	"bytes"
+	"errors"
 
     "github.com/0xeloanxiety/blockchain-go/blockchain"
 )
@@ -20,6 +21,16 @@ type Message struct {
 func tipOf(bc *blockchain.Blockchain) (int, []byte) {
     blocks := bc.Blocks()
     return len(blocks), blocks[len(blocks)-1].Hash
+}
+
+func blocksAfter(bc *blockchain.Blockchain, hash []byte) ([]*blockchain.Block, bool) {
+    blocks := bc.Blocks()
+    for i, b := range blocks {
+        if bytes.Equal(b.Hash, hash) {
+            return blocks[i+1:], true
+        }
+    }
+    return nil, false
 }
 
 func listen(addr string, node *Node){
@@ -80,8 +91,9 @@ func handleConn(conn net.Conn, node *Node){
 		return
 	}
 	if msg.Height>myHeight{
-		if err:= enc.Encode(Message{Command:"getblocks"});err!=nil{
+		if err:= enc.Encode(Message{Command:"getblocks",TipHash:myTip});err!=nil{
 			fmt.Printf("Error while encoding the reply: %v\n",err)
+			return
 		}
 		var blocksMsg Message
 		if err:= dec.Decode(&blocksMsg);err!=nil{
@@ -89,12 +101,25 @@ func handleConn(conn net.Conn, node *Node){
         	return
 		}
 		
-		if blocksMsg.Command=="blocks"{
+		if blocksMsg.Command=="chain"{
 			fmt.Println("Replacing Chain")
 			node.Chain.ReplaceChain(blocksMsg.Blocks)
 			newHeight, _ := tipOf(node.Chain)
 			fmt.Printf("New Height after Replacing Chain: %v\n",newHeight)
 			return 
+		}else{
+			for _, b := range blocksMsg.Blocks {
+				if err := node.Chain.AddBlock(b); err != nil{
+					if errors.Is(err, blockchain.ErrOrphan){
+						fmt.Printf("[%s] ORPHAN, dropping: %v\n", node.Name, err)
+					}else{
+						fmt.Printf("[%s] BAD BLOCK, disconnecting: %v\n", node.Name, err)
+					}
+					break
+				}
+			}
+			h, _ := tipOf(node.Chain)
+			fmt.Printf("[%s] height now %d\n", node.Name, h)
 		}
 	}
 }
@@ -124,10 +149,21 @@ func syncWith(peerAddr string, bc *blockchain.Blockchain){
 	fmt.Printf("<- %s\n",reply.Command)
 	
 	if reply.Command=="getblocks"{
-		if err:= enc.Encode(Message{Command:"blocks",Blocks:bc.Blocks()});err!=nil{
-			log.Fatal(err)
+		if delta, ok := blocksAfter(bc, reply.TipHash); ok {
+			// rev := make([]*blockchain.Block, len(delta))
+			// for i, b := range delta {
+       		// 	rev[len(delta)-1-i] = b
+    		// }
+			if err:= enc.Encode(Message{Command:"blocks",Blocks:delta});err!=nil{
+				log.Fatal(err)
+			}
+			fmt.Printf("-> blocks{%d}  (delta, not the whole chain)\n", len(delta))
+		}else{
+			if err:= enc.Encode(Message{Command:"chain",Blocks:bc.Blocks()});err!=nil{
+				log.Fatal(err)
+			}
+        	fmt.Printf("-> chain{%d}  (fallback: no common tip)\n", len(bc.Blocks()))		
 		}
-		fmt.Printf("-> blocks{%d}\n", len(bc.Blocks()))
 	}
 }
 
@@ -158,7 +194,16 @@ func runDial() {
 	if err!=nil{
 		log.Fatal(err)
 	}
-	syncWith(":3001",chain)
+	syncWith(":3001",chain)// here the listening node will request for the whole chain
+
+	for i := 1; i <= 2; i++ {
+        tx := blockchain.NewCoinbaseTX(addrA, fmt.Sprintf("extra-%d", i))
+        if err := chain.MineBlock([]*blockchain.Transaction{tx}); err != nil {
+            log.Fatal(err)
+        }
+    }
+
+	syncWith(":3001", chain)// this time listening node will request `blocks` and not the whole chain since before these 2 blocks the listening node was already in sync
 
 	// Attacker is able to manipulate the previous transaction by again building new blocks
 	// originalChain:= chain.Blocks()

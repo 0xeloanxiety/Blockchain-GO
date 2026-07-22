@@ -9,6 +9,11 @@ import (
 	"fmt"
 )
 
+var (
+    ErrOrphan       = errors.New("orphan: parent not found")
+    ErrInvalidBlock = errors.New("invalid block")
+)
+
 type Blockchain struct {
 	blocks []*Block
 }
@@ -54,6 +59,31 @@ func (bc *Blockchain) Blocks() []*Block{
 
 func (bc *Blockchain) IsValid() bool{
 	return validateChain(bc.blocks)==nil
+}
+
+func (bc *Blockchain) AddBlock(b *Block)error{
+	data,err:= encodeBlock(b)
+	if err!=nil{
+		return err
+	}
+
+	block,err:= decodeBlock(data)
+	if err!=nil{
+		return err
+	}
+
+	succ:=NewProofOfWork(block).Validate()
+	if !succ{
+		return ErrInvalidBlock
+	}
+
+	currentTipHash:=bc.Blocks()[len(bc.Blocks())-1].Hash
+	if !bytes.Equal(currentTipHash,block.PrevBlockHash){
+		return ErrOrphan
+	}
+
+	bc.blocks=append(bc.blocks,block)
+	return nil
 }
 
 
