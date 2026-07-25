@@ -239,6 +239,10 @@ func (bc *Blockchain) spentOutpoints() map[string]bool {
 }
 
 func (bc *Blockchain) ReplaceChain(newBlocks []*Block) error{
+	if len(newBlocks)<=len(bc.blocks){
+		return errors.New("incoming chain is not longer; keeping ours")
+	}
+
 	cloned := make([]*Block, len(newBlocks))
 	for i, b := range newBlocks {
     	data, err := encodeBlock(b)
@@ -251,9 +255,6 @@ func (bc *Blockchain) ReplaceChain(newBlocks []*Block) error{
 		}
 	}
 
-	if len(newBlocks)<=len(bc.blocks){
-		return errors.New("incoming chain is not longer; keeping ours")
-	}
     if err := validateChain(cloned); err != nil {
         return fmt.Errorf("incoming chain is invalid: %w", err)
     }
@@ -262,3 +263,51 @@ func (bc *Blockchain) ReplaceChain(newBlocks []*Block) error{
 	return nil
 }
 
+func (bc *Blockchain) FindBlock(hash []byte)int{
+	for i,b:= range bc.blocks{
+		if bytes.Equal(b.Hash,hash){
+			return i
+		}
+	}
+	return -1
+}
+
+func (bc *Blockchain) Locator() [][]byte {
+	var locator [][]byte
+	blocks:=bc.Blocks()
+	index:=len(blocks)-1
+	step:=1
+
+	for index>0{
+		locator=append(locator,blocks[index].Hash)
+		index-=step
+		if index < 0 {
+	        index = 0
+        }
+		if len(locator)>10{
+			step*=2
+		}
+
+	}
+
+	locator=append(locator,blocks[index].Hash)
+	return locator
+}
+
+func (bc *Blockchain) AdoptBranch(delta []*Block) error {// delta are the blocks sent from the other node when asked for "getblocks"
+    if len(delta) == 0 {
+        return nil
+    }
+
+    fork := bc.FindBlock(delta[0].PrevBlockHash)
+    if fork < 0 {
+        return ErrOrphan
+    }
+
+	candidate:=make([]*Block,0,fork+1+len(delta))
+
+	candidate=append(candidate,bc.Blocks()[:fork+1]...)
+	candidate=append(candidate,delta...)
+
+    return bc.ReplaceChain(candidate)   
+}
