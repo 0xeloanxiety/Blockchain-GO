@@ -7,6 +7,8 @@ import (
     "net"
 	"bytes"
 	"errors"
+	"io"
+	"time"
 
     "github.com/0xeloanxiety/blockchain-go/blockchain"
 )
@@ -17,6 +19,7 @@ type Message struct {
     TipHash []byte		// Command is set to version
     Blocks  []*blockchain.Block // set when Command is set to blocks
 	Locator [][]byte	// set when Command is set to getblocks
+	Tx      *blockchain.Transaction // set when Command is set to "tx"
 }
 
 func tipOf(bc *blockchain.Blockchain) (int, []byte) {
@@ -52,6 +55,52 @@ func blocksAfter(bc *blockchain.Blockchain, hash []byte) ([]*blockchain.Block, b
     return nil, false
 }
 
+func handleTx(node *Node, msg Message){
+	if msg.Tx==nil{
+		fmt.Printf("[%s] tx message with no transaction\n",node.Name)
+		return 
+	}
+	
+	node.mu.Lock()
+	if err:= node.Pool.Add(msg.Tx,node.Chain);err!=nil{
+		fmt.Printf("[%s] txID: %x REJECTED with error: %v\n", node.Name, msg.Tx.ID[:4], err)
+		return 
+	}
+	node.mu.Unlock()
+
+	fmt.Printf("[%s] txID %x accepted, mempool Size=%d\n", node.Name, msg.Tx.ID[:4], node.Pool.Size())
+}
+
+func sendTxs(peerAddr string, bc *blockchain.Blockchain, txs ...*blockchain.Transaction) {
+    conn, err := net.Dial("tcp", peerAddr)
+    if err != nil {
+        log.Fatalf("dial %s: %v", peerAddr, err)
+    }
+    defer conn.Close()
+
+    enc := gob.NewEncoder(conn)
+    dec := gob.NewDecoder(conn)
+
+    height, tip := tipOf(bc)
+    if err := enc.Encode(Message{Command: "version", Height: height, TipHash: tip}); err != nil {
+        log.Fatal(err)
+    }
+
+    var reply Message
+    if err := dec.Decode(&reply); err != nil {
+        log.Fatal(err)
+    }
+    fmt.Printf("<- %s\n", reply.Command)
+
+	// why are we directly sending the transactions without looking at what the reply is ?
+    for _, tx := range txs {
+        if err := enc.Encode(Message{Command: "tx", Tx: tx}); err != nil {
+            log.Fatal(err)
+        }
+        fmt.Printf("-> tx{%x}\n", tx.ID[:4])
+    }
+}
+
 func listen(addr string, node *Node){
 	ln,err:= net.Listen("tcp",addr)
 	if err!=nil{
@@ -69,24 +118,12 @@ func listen(addr string, node *Node){
 	}
 }
 
+func handleVersion(enc *gob.Encoder, dec *gob.Decoder, node *Node, msg Message){
 
-func handleConn(conn net.Conn, node *Node){
-	defer conn.Close()
-	enc:=gob.NewEncoder(conn)
-	dec:=gob.NewDecoder(conn)
-
-	var msg Message
-	if err:= dec.Decode(&msg);err!=nil{
-		fmt.Printf("[%s] bad frame: %v\n", node.Name, err)
-        return
-	}
-
-	if msg.Command != "version" {
-        fmt.Printf("[%s] expected version, got %q\n", node.Name, msg.Command)
-        return
-    }
-
+	node.mu.Lock()
 	myHeight, myTip := tipOf(node.Chain)
+	locator:=node.Chain.Locator()
+	node.mu.Unlock()
 
 	if myHeight==msg.Height{
 		if bytes.Equal(myTip,msg.TipHash){
@@ -110,7 +147,7 @@ func handleConn(conn net.Conn, node *Node){
 		return
 	}
 	if msg.Height>myHeight{
-		if err:= enc.Encode(Message{Command:"getblocks",Locator:node.Chain.Locator()});err!=nil{
+		if err:= enc.Encode(Message{Command:"getblocks",Locator:locator});err!=nil{
 			fmt.Printf("Error while encoding the reply: %v\n",err)
 			return
 		}
@@ -119,7 +156,10 @@ func handleConn(conn net.Conn, node *Node){
 			fmt.Printf("[%s] bad frame: %v\n", node.Name, err)
         	return
 		}
-		
+
+		node.mu.Lock()
+		defer node.mu.Unlock()
+
 		switch blocksMsg.Command{
 		case "blocks":
 			delta := blocksMsg.Blocks
@@ -157,6 +197,58 @@ func handleConn(conn net.Conn, node *Node){
 		}
 		printChain("[B]", node.Chain)
 	}
+}
+
+func minerLoop(node *Node){
+	for range time.Tick(5*time.Second){
+		node.mu.Lock()
+		txs:=node.Pool.Take(2)
+		if len(txs) == 0 {
+			node.mu.Unlock()
+            continue
+        }
+
+		if err := node.Chain.MineBlock(txs); err != nil {
+			node.mu.Unlock()
+            fmt.Printf("[%s] mining failed: %v\n", node.Name, err)
+            continue
+        }
+
+		node.Pool.Remove(txs)
+		fmt.Printf("[%s] MINED a block with %d tx, mempool Size=%d\n", node.Name, len(txs), node.Pool.Size())
+		printChain("[B]", node.Chain)
+		node.mu.Unlock()
+	}
+}
+
+
+func handleConn(conn net.Conn, node *Node){
+	defer conn.Close()
+	enc:=gob.NewEncoder(conn)
+	dec:=gob.NewDecoder(conn)
+
+	for{
+		var msg Message
+		if err:= dec.Decode(&msg);err!=nil{
+			if errors.Is(err,io.EOF){
+				return
+			}
+			fmt.Printf("[%s] bad frame: %v\n", node.Name, err)
+			return
+		}
+
+		switch msg.Command{
+		case "version":
+			handleVersion(enc,dec,node,msg)
+		case "tx":
+			handleTx(node,msg)
+		default:
+			fmt.Printf("[%s] unknown command %q, ignoring\n", node.Name, msg.Command)
+		}
+
+	}
+
+
 }
 
 func syncWith(peerAddr string, bc *blockchain.Blockchain){
@@ -205,8 +297,9 @@ func runListen(){
 	wallets.SaveToFile("wallet.dat")
 	fmt.Println("address A %v",addr)
 
-	node := &Node{Name:"B",Chain:blockchain.CreateBlockchain(addr),Inbox:make(chan []*blockchain.Block,4)}
+	node := &Node{Name:"B",Chain:blockchain.CreateBlockchain(addr),Pool:blockchain.NewMempool(),Inbox:make(chan []*blockchain.Block,4)}
 	fmt.Printf("[B] my recipient address: %s (height %d)\n", addr, len(node.Chain.Blocks()))
+	go minerLoop(node)
 	listen(":3001", node)
 }
 
@@ -215,42 +308,52 @@ func runDial() {
     wallets, _ := blockchain.NewWallets()
     addrA := wallets.CreateWallet()
     addrB := wallets.CreateWallet()
+	addrC := wallets.CreateWallet()
+
     wallets.SaveToFile("wallet.dat")
 	fmt.Println("address A %v",addrA)
     fmt.Println("address B %v",addrB)
+	fmt.Println("address B %v",addrC)
+
     chain := blockchain.CreateBlockchain(addrA)
 
 	//Building and mining an honest tx 
-	honestTx:= blockchain.NewCoinbaseTX(addrA,"t1")
+	honestTx:= blockchain.NewCoinbaseTX(addrC,"t1")
 	err:=chain.MineBlock([]*blockchain.Transaction{honestTx})
 	if err!=nil{
 		log.Fatal(err)
 	}
 	syncWith(":3001",chain)// here the listening node will request for the whole chain
 
-    tx := blockchain.NewUTXOTransaction(addrA,addrB,10,chain)
-    if err := chain.MineBlock([]*blockchain.Transaction{tx}); err != nil {
-        log.Fatal(err)
-    }
+    tx1 := blockchain.NewUTXOTransaction(addrA, addrB, 10, chain)
+    tx2 := blockchain.NewUTXOTransaction(addrA, addrC, 7, chain)
+	fmt.Printf("[A] tx1=%x (A->B 10)  tx2=%x (A->C 7)\n", tx1.ID[:4], tx2.ID[:4])
 
-	syncWith(":3001", chain)// this time listening node will request `blocks` and not the whole chain 
+	sendTxs(":3001", chain, tx1, tx2, tx1)
 	printChain("[A]", chain)
 
-	// Attacker is able to manipulate the previous transaction by again building new blocks
-	original := chain.Blocks()
-    prefix := original[:len(original)-1]
-    tip := prefix[len(prefix)-1]
-    b1 := blockchain.NewBlock([]*blockchain.Transaction{blockchain.NewCoinbaseTX(addrA, "manipulate-1")}, tip.Hash)
-    b2 := blockchain.NewBlock([]*blockchain.Transaction{blockchain.NewCoinbaseTX(addrA, "manipulate-2")}, b1.Hash)
+    // if err := chain.MineBlock([]*blockchain.Transaction{tx}); err != nil {
+    //     log.Fatal(err)
+    // }
 
-	badChain:=make([]*blockchain.Block,0,len(prefix)+2)
-    badChain=append(badChain,prefix...)
-    badChain=append(badChain,b1,b2)
+	// syncWith(":3001", chain)// this time listening node will request `blocks` and not the whole chain 
+	// printChain("[A]", chain)
 
-    if err := chain.ReplaceChain(badChain); err != nil {
-        log.Fatal(err)
-    }
+	// // Attacker is able to manipulate the previous transaction by again building new blocks
+	// original := chain.Blocks()
+    // prefix := original[:len(original)-1]
+    // tip := prefix[len(prefix)-1]
+    // b1 := blockchain.NewBlock([]*blockchain.Transaction{blockchain.NewCoinbaseTX(addrA, "manipulate-1")}, tip.Hash)
+    // b2 := blockchain.NewBlock([]*blockchain.Transaction{blockchain.NewCoinbaseTX(addrA, "manipulate-2")}, b1.Hash)
 
-	printChain("[A]", chain)
-	syncWith(":3001",chain)
+	// badChain:=make([]*blockchain.Block,0,len(prefix)+2)
+    // badChain=append(badChain,prefix...)
+    // badChain=append(badChain,b1,b2)
+
+    // if err := chain.ReplaceChain(badChain); err != nil {
+    //     log.Fatal(err)
+    // }
+
+	// printChain("[A]", chain)
+	// syncWith(":3001",chain)
 }

@@ -2,12 +2,15 @@ package main
 
 import (
 	"fmt"
+	"sync"
 	"github.com/0xeloanxiety/blockchain-go/blockchain"
 )
 
 type Node struct{
+	mu sync.Mutex
 	Name string
 	Chain *blockchain.Blockchain
+	Pool  *blockchain.Mempool
 	Inbox chan []*blockchain.Block
 	quit chan struct{}
 }

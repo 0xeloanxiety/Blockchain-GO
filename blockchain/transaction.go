@@ -23,7 +23,7 @@ type TxOutput struct{
 
 type TxInput struct {
 	Txid []byte// this is basically a reference to a previous transaction 
-	Vout int	// this is the index in the Vout slice of that previous transaction, ex if in the previous tx, ouput was Alice :10, Bob: 5, and if bob is sending this input and Vout will be 1 here (index of that transaction's Vout slice)
+	Vout int	// this is the index in the Vout slice of that previous transaction, ex if in the previous tx, ouput was Alice :10, Bob: 5, and if bob is sending this input,then Vout will be 1 here (index of that transaction's Vout slice)
 	Signature []byte //signature in the real implementation or a script 
 	PubKey []byte // the raw public key of the spender
 }

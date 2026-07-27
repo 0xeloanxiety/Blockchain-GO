@@ -40,12 +40,11 @@ func (bc *Blockchain) MineBlock(transactions []*Transaction)error{
 
 		for _,vin := range tx.Vin{
 			key:= outpointKey(vin.Txid,vin.Vout)
-			if spent[key]{
+			if spent[key]{// checking if the same output is used again or not in the input to avoid double- spend
 				return fmt.Errorf("double-spend: output %s already spent,",key)
 			}
 			spent[key]=true
 		}
-		
 	}
 	prevBlock:= bc.blocks[len(bc.blocks)-1]
 	newBlock:=NewBlock(transactions,prevBlock.Hash)
@@ -212,7 +211,7 @@ func (bc *Blockchain) VerifyTransaction(tx *Transaction)error{
 		}
 		prevTXs[hex.EncodeToString(prevTX.ID)]=prevTX
 	}
-	if !tx.Verify(prevTXs){
+	if !tx.Verify(prevTXs){// this part is used to verify the signature of the transaction
 		return errors.New("ERROR: Invalid transaction, Verification Failed")
 	}
 	return nil
@@ -222,7 +221,7 @@ func outpointKey(txid []byte, vout int) string {
     return fmt.Sprintf("%x:%d", txid, vout)
 }
 
-
+// This function scans the whole blockchain and in that each block and each transaction in that block and for every non Coinbase Transaction, it flags the input(cash note) to be used and marks it as true
 func (bc *Blockchain) spentOutpoints() map[string]bool {
     spent := make(map[string]bool)
     for _, block := range bc.Blocks() {
