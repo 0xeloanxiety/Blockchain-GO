@@ -90,7 +90,7 @@ func sendTxs(peerAddr string, bc *blockchain.Blockchain, txs ...*blockchain.Tran
     dec := gob.NewDecoder(conn)
 
     height, tip := tipOf(bc)
-    if err := enc.Encode(Message{Command: "version", Height: height, TipHash: tip}); err != nil {
+    if err := enc.Encode(versionMsg(bc)); err != nil {
         log.Fatal(err)
     }
 
@@ -101,6 +101,11 @@ func sendTxs(peerAddr string, bc *blockchain.Blockchain, txs ...*blockchain.Tran
         log.Fatal(err)
     }
     fmt.Printf("<- %s\n", reply.Command)
+
+	if reply.Command == "reject" {
+    	fmt.Printf("<- reject (genesis mismatch, disconnecting)\n")
+    	return
+	}
 
 	// why are we directly sending the transactions without looking at what the reply is ?
     for _, tx := range txs {
@@ -129,11 +134,17 @@ func listen(addr string, node *Node){
 }
 
 func handleVersion(enc *gob.Encoder, dec *gob.Decoder, node *Node, msg Message){
-
 	node.mu.Lock()
 	myHeight, myTip := tipOf(node.Chain)
+	myGenesis:= node.Chain.GenesisHash()
 	locator:=node.Chain.Locator()
 	node.mu.Unlock()
+
+	if !bytes.Equal(msg.Genesis,myGenesis){
+		fmt.Printf("[%s] REJECTED: peer genesis %x != our %x\n", node.Name, msg.Genesis, myGenesis)
+        enc.Encode(Message{Command: "reject"})
+        return
+	}
 
 	if myHeight==msg.Height{
 		if bytes.Equal(myTip,msg.TipHash){
@@ -170,39 +181,32 @@ func handleVersion(enc *gob.Encoder, dec *gob.Decoder, node *Node, msg Message){
 		node.mu.Lock()
 		defer node.mu.Unlock()
 
-		switch blocksMsg.Command{
-		case "blocks":
-			delta := blocksMsg.Blocks
-			if len(delta)==0{
-				return
-			}
-			heightBefore,myTip := tipOf(node.Chain)
-
-			if bytes.Equal(delta[0].PrevBlockHash,myTip){
-				for _, b := range blocksMsg.Blocks {
-					if err := node.Chain.AddBlock(b); err != nil{
-						if errors.Is(err, blockchain.ErrOrphan){
-							fmt.Printf("[%s] ORPHAN, dropping: %v\n", node.Name, err)
-						}else{
-							fmt.Printf("[%s] BAD BLOCK, disconnecting: %v\n", node.Name, err)
-						}
-						break
+		if blocksMsg.Command!="blocks"{
+			fmt.Printf("[%s] unexpected reply %q to getblocks, ignoring\n", node.Name, blocksMsg.Command)
+    		return
+		}
+		delta := blocksMsg.Blocks
+		if len(delta)==0{
+			return
+		}
+		heightBefore,myTip := tipOf(node.Chain)
+		if bytes.Equal(delta[0].PrevBlockHash,myTip){
+			for _, b := range blocksMsg.Blocks {
+				if err := node.Chain.AddBlock(b); err != nil{
+					if errors.Is(err, blockchain.ErrOrphan){
+						fmt.Printf("[%s] ORPHAN, dropping: %v\n", node.Name, err)
+					}else{
+						fmt.Printf("[%s] BAD BLOCK, disconnecting: %v\n", node.Name, err)
 					}
-				}
-			}else{
-				if err:= node.Chain.AdoptBranch(delta);err!=nil{
-					fmt.Printf("[%s] branch rejected: %v\n", node.Name, err)
-				}else{
-					heightAfter,_:= tipOf(node.Chain)
-					fmt.Printf("[%s] REORG: height %d -> %d\n", node.Name, heightBefore, heightAfter)
+					break
 				}
 			}
-		default:
-			blocksRecieved:= blocksMsg.Blocks
-			err:= node.Chain.ReplaceChain(blocksRecieved)
-			if err!=nil{
-				fmt.Printf("error while replacing the chain[%s]: %v\n", node.Name, err)
-				return
+		}else{
+			if err:= node.Chain.AdoptBranch(delta);err!=nil{
+				fmt.Printf("[%s] branch rejected: %v\n", node.Name, err)
+			}else{
+				heightAfter,_:= tipOf(node.Chain)
+				fmt.Printf("[%s] REORG: height %d -> %d\n", node.Name, heightBefore, heightAfter)
 			}
 		}
 		printChain("[B]", node.Chain)
@@ -273,7 +277,7 @@ func syncWith(peerAddr string, bc *blockchain.Blockchain){
 	dec := gob.NewDecoder(conn)
 	
 	height,tip:=tipOf(bc)
-	if err := enc.Encode(Message{Command: "version", Height: height, TipHash: tip}); err != nil {
+	if err := enc.Encode(versionMsg(bc)); err != nil {
 		log.Fatal(err)
     }
 	fmt.Printf("-> version{height:%d tip:%x genesis:%x}\n", height, tip[:4], bc.GenesisHash()[:4])
@@ -282,8 +286,13 @@ func syncWith(peerAddr string, bc *blockchain.Blockchain){
 	if err:=dec.Decode(&reply);err!=nil{
 		log.Fatal(err)
 	}
-	
 	fmt.Printf("<- %s\n",reply.Command)
+
+	if reply.Command == "reject" {
+    	fmt.Printf("<- reject (genesis mismatch, disconnecting)\n")
+    	return
+	}
+	
 	
 	if reply.Command=="getblocks"{
 		for _,hash:= range reply.Locator{
@@ -296,8 +305,6 @@ func syncWith(peerAddr string, bc *blockchain.Blockchain){
 	            return
         	}
 		}
-		enc.Encode(Message{Command: "chain", Blocks: bc.Blocks()})
-    	fmt.Printf("-> chain{%d}  (no common ancestor)\n", len(bc.Blocks()))
 	}
 }
 
