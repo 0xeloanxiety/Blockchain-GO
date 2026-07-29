@@ -17,7 +17,7 @@ func main() {
     	    runListen()
     	    return
     	case "dial":
-    	    runDial()
+    	    runDial(len(os.Args) > 2 && os.Args[2] == "rogue")
     	    return
     	case "sim":
     	    runSim()

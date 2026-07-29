@@ -3,7 +3,7 @@ package blockchain
 import (
 	"fmt"
 	"bytes"
-	"encoding/gob"
+	"encoding/binary"
 	"encoding/hex"
 	"crypto/sha256"
 	"crypto/ecdsa"
@@ -39,7 +39,7 @@ func NewCoinbaseTX(to, data string) *Transaction{
 		data =fmt.Sprintf("Reward to '%s'",to)
 	}
 
-	txin:= TxInput{[]byte{},-1,[]byte{},[]byte{}}
+	txin:= TxInput{[]byte{},-1,[]byte{},[]byte(data)}// data is added here to ensure that the coinbase txs don't have identical txIds
 	txout:=*NewTXOutput(subsidy,to)
 
 	tx:= Transaction{nil,[]TxInput{txin},[]TxOutput{txout}}
@@ -48,21 +48,34 @@ func NewCoinbaseTX(to, data string) *Transaction{
 	return &tx
 }
 
-func (tx *Transaction) Hash() []byte{
+func writeBytes(buf *bytes.Buffer, b []byte) {
+    buf.Write(IntToHex(int64(len(b))))
+    buf.Write(b)
+}
+
+func (tx *Transaction) Serialize() []byte{
 	var buf bytes.Buffer
-	enc:= gob.NewEncoder(&buf)
 
-	if err:=enc.Encode(tx.Vin);err !=nil{
-		log.Fatal(err);
+	binary.Write(&buf,binary.BigEndian,len(tx.Vin))
+	for _,vin:= range tx.Vin{
+		vout:= IntToHex(int64(vin.Vout))
+		writeBytes(&buf,vin.Txid)
+		writeBytes(&buf,vout)
+		writeBytes(&buf,vin.Signature)
+		writeBytes(&buf,vin.PubKey)
 	}
 
-	if err:= enc.Encode(tx.Vout); err!=nil{
-		log.Fatal(err)
+	binary.Write(&buf,binary.BigEndian,len(tx.Vout))
+	for _,vout:= range tx.Vout{
+		value:= IntToHex(int64(vout.Value))
+		writeBytes(&buf,value)
+		writeBytes(&buf,vout.PubKeyHash)
 	}
+	return buf.Bytes()
+}
 
-	comibedBytes:=buf.Bytes()
-
-	hash:=sha256.Sum256(comibedBytes)
+func (tx *Transaction) Hash() []byte{
+	hash:=sha256.Sum256(tx.Serialize())
 	return hash[:]
 }
 
@@ -188,8 +201,11 @@ func (tx *Transaction) Sign(privKey ecdsa.PrivateKey, prevTXs map[string]Transac
 		if err!=nil{
 			log.Panic(err)
 		}
-
-		signature:= append(r.Bytes(),s.Bytes()...)
+		bufr:= make([]byte,32)
+		bufs:= make([]byte,32)
+		r.FillBytes(bufr)
+		s.FillBytes(bufs)
+		signature:= append(bufr,bufs...)
 
 		tx.Vin[inputID].Signature=signature
 		txCopy.Vin[inputID].PubKey=nil// how can this accident happn but ?

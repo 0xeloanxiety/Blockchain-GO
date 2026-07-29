@@ -20,11 +20,17 @@ type Message struct {
     Blocks  []*blockchain.Block // set when Command is set to blocks
 	Locator [][]byte	// set when Command is set to getblocks
 	Tx      *blockchain.Transaction // set when Command is set to "tx"
+	Genesis []byte   // set when Command is "version" in the handshake message
 }
 
 func tipOf(bc *blockchain.Blockchain) (int, []byte) {
     blocks := bc.Blocks()
     return len(blocks), blocks[len(blocks)-1].Hash
+}
+
+func versionMsg(bc *blockchain.Blockchain) Message {
+    height, tip := tipOf(bc)
+    return Message{Command: "version", Height: height, TipHash: tip, Genesis: bc.GenesisHash()}
 }
 
 func printChain(name string, bc *blockchain.Blockchain){
@@ -37,9 +43,9 @@ func printChain(name string, bc *blockchain.Blockchain){
 			}
 		}
 		if spends>0{
-            fmt.Printf("  %d:%x(%d tx)", i, b.Hash[:4], spends)
+            fmt.Printf("%d:%x(%d tx)", i, b.Hash[:4], spends)
 		}else{
-            fmt.Printf("  %d:%x", i, b.Hash[:4])
+            fmt.Printf("%d:%x", i, b.Hash[:4])
 		}
 	}
 	fmt.Println()
@@ -62,11 +68,13 @@ func handleTx(node *Node, msg Message){
 	}
 	
 	node.mu.Lock()
-	if err:= node.Pool.Add(msg.Tx,node.Chain);err!=nil{
+	err:= node.Pool.Add(msg.Tx,node.Chain);
+	node.mu.Unlock()
+
+	if err!=nil{
 		fmt.Printf("[%s] txID: %x REJECTED with error: %v\n", node.Name, msg.Tx.ID[:4], err)
 		return 
 	}
-	node.mu.Unlock()
 
 	fmt.Printf("[%s] txID %x accepted, mempool Size=%d\n", node.Name, msg.Tx.ID[:4], node.Pool.Size())
 }
@@ -85,6 +93,8 @@ func sendTxs(peerAddr string, bc *blockchain.Blockchain, txs ...*blockchain.Tran
     if err := enc.Encode(Message{Command: "version", Height: height, TipHash: tip}); err != nil {
         log.Fatal(err)
     }
+
+	fmt.Printf("-> version{height:%d tip:%x genesis:%x}\n", height, tip[:4], bc.GenesisHash()[:4])
 
     var reply Message
     if err := dec.Decode(&reply); err != nil {
@@ -266,7 +276,7 @@ func syncWith(peerAddr string, bc *blockchain.Blockchain){
 	if err := enc.Encode(Message{Command: "version", Height: height, TipHash: tip}); err != nil {
 		log.Fatal(err)
     }
-	fmt.Printf("-> version{height:%d tip:%x}\n", height, tip[:4])
+	fmt.Printf("-> version{height:%d tip:%x genesis:%x}\n", height, tip[:4], bc.GenesisHash()[:4])
 	
 	var reply Message
 	if err:=dec.Decode(&reply);err!=nil{
@@ -291,19 +301,14 @@ func syncWith(peerAddr string, bc *blockchain.Blockchain){
 	}
 }
 
-func runListen(){
-	wallets,_:= blockchain.NewWallets()
-	addr:= wallets.CreateWallet()
-	wallets.SaveToFile("wallet.dat")
-	fmt.Println("address A %v",addr)
-
-	node := &Node{Name:"B",Chain:blockchain.CreateBlockchain(addr),Pool:blockchain.NewMempool(),Inbox:make(chan []*blockchain.Block,4)}
-	fmt.Printf("[B] my recipient address: %s (height %d)\n", addr, len(node.Chain.Blocks()))
-	go minerLoop(node)
-	listen(":3001", node)
+func runListen() {
+    node := &Node{Name: "B", Chain: blockchain.NewBlockchain(), Pool: blockchain.NewMempool(),Inbox: make(chan []*blockchain.Block, 4)}
+    fmt.Printf("[B] genesis %x (height %d)\n", node.Chain.GenesisHash()[:4], len(node.Chain.Blocks()))
+    go minerLoop(node)
+    listen(":3001", node)
 }
 
-func runDial() {
+func runDial(rogue bool) {
 	fmt.Printf("hi")
     wallets, _ := blockchain.NewWallets()
     addrA := wallets.CreateWallet()
@@ -315,10 +320,16 @@ func runDial() {
     fmt.Println("address B %v",addrB)
 	fmt.Println("address B %v",addrC)
 
-    chain := blockchain.CreateBlockchain(addrA)
+    var chain *blockchain.Blockchain
+    if rogue {
+        chain = blockchain.CreateBlockchain(addrA)   
+        fmt.Println("[A] running on a ROGUE network")
+    } else {
+        chain = blockchain.NewBlockchain()
+	}	
 
 	//Building and mining an honest tx 
-	honestTx:= blockchain.NewCoinbaseTX(addrC,"t1")
+	honestTx:= blockchain.NewCoinbaseTX(addrA,"t1")
 	err:=chain.MineBlock([]*blockchain.Transaction{honestTx})
 	if err!=nil{
 		log.Fatal(err)

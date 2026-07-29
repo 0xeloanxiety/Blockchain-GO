@@ -16,11 +16,15 @@ type Block struct{
 }
 
 func NewBlock(transactions []*Transaction, prevBlockHash []byte) *Block {
-	block := &Block{time.Now().Unix(), transactions, prevBlockHash, []byte{},0}
-	non,hash:=NewProofOfWork(block).Run()
-	block.Nonce=non
-	block.Hash=hash
-	return block
+    return newBlockAt(transactions, prevBlockHash, time.Now().Unix())
+}
+
+func newBlockAt(transactions []*Transaction, prevBlockHash []byte, timestamp int64) *Block {
+    block := &Block{timestamp, transactions, prevBlockHash, []byte{}, 0}
+    non, hash := NewProofOfWork(block).Run()
+    block.Nonce = non
+    block.Hash = hash
+    return block
 }
 
 func (block *Block) HashTransactions() []byte{

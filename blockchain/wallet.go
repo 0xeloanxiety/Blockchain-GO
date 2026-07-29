@@ -26,8 +26,15 @@ func newKeyPair() (ecdsa.PrivateKey, []byte){
 	if err!=nil{
 		log.Panic(err)
 	}
+	
+	x:= privateKeyPtr.PublicKey.X
+	y:=privateKeyPtr.PublicKey.Y
+	bufx:= make([]byte,32)
+	bufy:=make([]byte,32)
+	x.FillBytes(bufx)
+	y.FillBytes(bufy)
 
-	pubKey:= append(privateKeyPtr.PublicKey.X.Bytes(),privateKeyPtr.PublicKey.Y.Bytes()...)
+	pubKey:= append(bufx,bufy...)
 	return *privateKeyPtr,pubKey
 }
 
