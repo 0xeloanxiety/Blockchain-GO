@@ -14,7 +14,7 @@ func main() {
 	if len(os.Args) > 1 {
     	switch os.Args[1] {
     	case "listen":
-    	    runListen()
+    	    runListen(len(os.Args)>2&& os.Args[2]=="deaf")
     	    return
     	case "dial":
     	    runDial(len(os.Args) > 2 && os.Args[2] == "rogue")
