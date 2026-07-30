@@ -238,7 +238,7 @@ func handleVersion(enc *gob.Encoder, dec *gob.Decoder, node *Node, msg Message, 
 				fmt.Printf("[%s] REORG: height %d -> %d\n", node.Name, heightBefore, heightAfter)
 			}
 		}
-		printChain("[B]", node.Chain)
+		printChain(node.Name, node.Chain)
 	}
 }
 
@@ -259,7 +259,7 @@ func minerLoop(node *Node){
 
 		node.Pool.Remove(txs)
 		fmt.Printf("[%s] MINED a block with %d tx, mempool Size=%d\n", node.Name, len(txs), node.Pool.Size())
-		printChain("[B]", node.Chain)
+		printChain(node.Name, node.Chain)
 		node.mu.Unlock()
 	}
 }
@@ -331,23 +331,23 @@ func syncWith(peerAddr string, bc *blockchain.Blockchain){
 	}
 }
 
-func runListen(deaf bool) {
+func runListen(port,name string, deaf bool) {
 	var chain *blockchain.Blockchain
 	if deaf{
 		wallets, _ := blockchain.NewWallets()
         addr := wallets.CreateWallet()
         chain = blockchain.CreateBlockchain(addr)
-        fmt.Println("[B] DEAF: running on a ROGUE network, skipping its own genesis check")
+        fmt.Println("%s DEAF: running on a ROGUE network, skipping its own genesis check",name)
 	}else{
 		chain=blockchain.NewBlockchain()
 	}
-	node := &Node{Name: "B", Chain:chain, Pool: blockchain.NewMempool(),Inbox: make(chan []*blockchain.Block, 4)}
-	fmt.Printf("[B] genesis %x (height %d)\n", node.Chain.GenesisHash()[:4], len(node.Chain.Blocks()))
+	node := &Node{Name: name, Chain:chain, Pool: blockchain.NewMempool(),Inbox: make(chan []*blockchain.Block, 4)}
+	fmt.Printf("%s genesis %x (height %d)\n",name, node.Chain.GenesisHash()[:4], len(node.Chain.Blocks()))
     go minerLoop(node)
-    listen(":3001", node,deaf)
+    listen(":"+port, node,deaf)
 }
 
-func runDial(rogue bool) {
+func runDial(peerAddr,name string,rogue bool) {
 	fmt.Printf("hi")
     wallets, _ := blockchain.NewWallets()
     addrA := wallets.CreateWallet()
@@ -362,7 +362,7 @@ func runDial(rogue bool) {
     var chain *blockchain.Blockchain
     if rogue {
         chain = blockchain.CreateBlockchain(addrA)   
-        fmt.Println("[A] running on a ROGUE network")
+        fmt.Println("%x running on a ROGUE network",name)
     } else {
         chain = blockchain.NewBlockchain()
 	}	
@@ -373,13 +373,13 @@ func runDial(rogue bool) {
 	if err!=nil{
 		log.Fatal(err)
 	}
-	syncWith(":3001",chain)
+	syncWith(peerAddr,chain)
     tx1 := blockchain.NewUTXOTransaction(addrA, addrB, 10, chain)
     tx2 := blockchain.NewUTXOTransaction(addrA, addrC, 7, chain)
-	fmt.Printf("[A] tx1=%x (A->B 10)  tx2=%x (A->C 7)\n", tx1.ID[:4], tx2.ID[:4])
+	fmt.Printf("%s tx1=%x (A->B 10)  tx2=%x (A->C 7)\n",name, tx1.ID[:4], tx2.ID[:4])
 
-	sendTxs(":3001", chain, tx1, tx2, tx1)
-	printChain("[A]", chain)
+	sendTxs(peerAddr, chain, tx1, tx2, tx1)
+	printChain(name, chain)
 
     // if err := chain.MineBlock([]*blockchain.Transaction{tx}); err != nil {
     //     log.Fatal(err)
