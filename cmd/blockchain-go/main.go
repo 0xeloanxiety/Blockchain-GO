@@ -19,8 +19,9 @@ func main() {
     		port := listenCmd.String("port", "3001", "port to listen on")
     		name := listenCmd.String("name", "B", "node name for log lines")
     		deaf := listenCmd.Bool("deaf", false, "skip genesis check (rogue listener)")
+			peers:= listenCmd.String("peers","","comma-seperated peer addresses")
     		listenCmd.Parse(os.Args[2:])
-    		runListen(*port, *name, *deaf)
+    		runListen(*port, *name, *peers,*deaf)
     		return
 		case "dial":
 		    dialCmd := flag.NewFlagSet("dial", flag.ExitOnError)

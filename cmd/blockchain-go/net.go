@@ -9,6 +9,7 @@ import (
 	"errors"
 	"io"
 	"time"
+	"strings"
 
     "github.com/0xeloanxiety/blockchain-go/blockchain"
 )
@@ -154,7 +155,6 @@ func listen(addr string, node *Node,skipCheck bool){
 	fmt.Printf("[%s] listening on %s\n", node.Name, addr)
 	for{
 		conn,err:=ln.Accept()
-		fmt.Printf("Listening here")
 		if err!=nil{
 			continue
 		}
@@ -177,12 +177,12 @@ func handleVersion(enc *gob.Encoder, dec *gob.Decoder, node *Node, msg Message, 
 
 	if myHeight==msg.Height{
 		if bytes.Equal(myTip,msg.TipHash){
-			fmt.Println("in sync")
+			fmt.Printf("[%s] in sync\n",node.Name)
 			if err:= enc.Encode(Message{Command:"ack",Genesis:myGenesis});err!=nil{
 				fmt.Printf("Error while encoding the reply: %v\n",err)
 			}
 		}else{
-			fmt.Println("FORK at height N")
+			fmt.Printf("[%s] FORK at height N\n",node.Name)
 			if err:= enc.Encode(Message{Command:"ack",Genesis:myGenesis});err!=nil{
 				fmt.Printf("Error while encoding the reply: %v\n",err)
 			}
@@ -190,7 +190,7 @@ func handleVersion(enc *gob.Encoder, dec *gob.Decoder, node *Node, msg Message, 
 		return
 	}
 	if myHeight>msg.Height{
-		fmt.Println("peer is behind")
+		fmt.Println("[%s] peer is behind\n",node.Name)
 		if err:= enc.Encode(Message{Command:"ack",Genesis:myGenesis});err!=nil{
 			fmt.Printf("Error while encoding the reply: %v\n",err)
 		}
@@ -242,6 +242,14 @@ func handleVersion(enc *gob.Encoder, dec *gob.Decoder, node *Node, msg Message, 
 	}
 }
 
+func peerLoop(node *Node,peers []string){
+	for range time.Tick(4*time.Second){
+		for _,addr:=range peers{
+			syncWith(addr,node)
+		}
+	}
+}
+
 func minerLoop(node *Node){
 	for range time.Tick(5*time.Second){
 		node.mu.Lock()
@@ -274,7 +282,6 @@ func handleConn(conn net.Conn, node *Node,skipCheck bool){
 		var msg Message
 		if err:= dec.Decode(&msg);err!=nil{
 			if errors.Is(err,io.EOF){//when will this error actually be there, and doesn't this blocks 
-			fmt.Printf("Returned with io.EOF error")
 				return
 			}
 			fmt.Printf("[%s] bad frame: %v\n", node.Name, err)
@@ -292,22 +299,28 @@ func handleConn(conn net.Conn, node *Node,skipCheck bool){
 	}
 }
 
-func syncWith(peerAddr string, bc *blockchain.Blockchain){
+func syncWith(peerAddr string, node *Node){
 	conn,err:=net.Dial("tcp",peerAddr)
 	if err!=nil{
-		log.Fatalf("dial %s: %v (is the listener up?)", peerAddr, err)
+		fmt.Printf("dial %s: %v (is the listener up?)\n", peerAddr, err)
+		return
 	}
 	
 	defer conn.Close()
 	
 	enc := gob.NewEncoder(conn)
 	dec := gob.NewDecoder(conn)
+
+	node.mu.Lock()
+	height,tip:=tipOf(node.Chain)
+	myGenesis:=node.Chain.GenesisHash()
+	ver:=versionMsg(node.Chain)
+	node.mu.Unlock()
 	
-	height,tip:=tipOf(bc)
-	if err := enc.Encode(versionMsg(bc)); err != nil {
+	if err := enc.Encode(ver); err != nil {
 		log.Fatal(err)
     }
-	fmt.Printf("-> version{height:%d tip:%x genesis:%x}\n", height, tip[:4], bc.GenesisHash()[:4])
+	fmt.Printf("-> version{height:%d tip:%x genesis:%x}\n", height, tip[:4], myGenesis[:4])
 	
 	var reply Message
 	if err:=dec.Decode(&reply);err!=nil{
@@ -320,30 +333,35 @@ func syncWith(peerAddr string, bc *blockchain.Blockchain){
     	return
 	}
 
-	if !bytes.Equal(reply.Genesis, bc.GenesisHash()) {
-    	fmt.Printf("<- peer genesis %x != our %x, disconnecting\n", reply.Genesis[:4], bc.GenesisHash()[:4])
+	if !bytes.Equal(reply.Genesis, myGenesis) {
+    	fmt.Printf("<- peer genesis %x != our %x, disconnecting\n", reply.Genesis[:4], myGenesis[:4])
     	return
 	}
 	
 	if reply.Command=="getblocks"{
-		answerGetblocks(enc, bc, reply.Locator)
+		node.mu.Lock()
+		answerGetblocks(enc, node.Chain, reply.Locator)
+		node.mu.Unlock()
 		return
 	}
 }
 
-func runListen(port,name string, deaf bool) {
+func runListen(port,name,peers string, deaf bool) {
 	var chain *blockchain.Blockchain
 	if deaf{
 		wallets, _ := blockchain.NewWallets()
         addr := wallets.CreateWallet()
         chain = blockchain.CreateBlockchain(addr)
-        fmt.Println("%s DEAF: running on a ROGUE network, skipping its own genesis check",name)
+        fmt.Printf("%s DEAF: running on a ROGUE network, skipping its own genesis check\n",name)
 	}else{
 		chain=blockchain.NewBlockchain()
 	}
 	node := &Node{Name: name, Chain:chain, Pool: blockchain.NewMempool(),Inbox: make(chan []*blockchain.Block, 4)}
 	fmt.Printf("%s genesis %x (height %d)\n",name, node.Chain.GenesisHash()[:4], len(node.Chain.Blocks()))
     go minerLoop(node)
+	if peers!=""{
+		go peerLoop(node,strings.Split(peers,","))
+	}
     listen(":"+port, node,deaf)
 }
 
@@ -355,25 +373,26 @@ func runDial(peerAddr,name string,rogue bool) {
 	addrC := wallets.CreateWallet()
 
     wallets.SaveToFile("wallet.dat")
-	fmt.Println("address A %v",addrA)
-    fmt.Println("address B %v",addrB)
-	fmt.Println("address B %v",addrC)
+	fmt.Printf("address A %v\n",addrA)
+    fmt.Printf("address B %v\n",addrB)
+	fmt.Printf("address B %v\n",addrC)
 
     var chain *blockchain.Blockchain
     if rogue {
         chain = blockchain.CreateBlockchain(addrA)   
-        fmt.Println("%x running on a ROGUE network",name)
+        fmt.Printf("%x running on a ROGUE network\n",name)
     } else {
         chain = blockchain.NewBlockchain()
 	}	
 
+	node := &Node{Name: name, Chain:chain, Pool: blockchain.NewMempool(),Inbox: make(chan []*blockchain.Block, 4)}
 	//Building and mining an honest tx 
 	honestTx:= blockchain.NewCoinbaseTX(addrA,"t1")
 	err:=chain.MineBlock([]*blockchain.Transaction{honestTx})
 	if err!=nil{
 		log.Fatal(err)
 	}
-	syncWith(peerAddr,chain)
+	syncWith(peerAddr,node)
     tx1 := blockchain.NewUTXOTransaction(addrA, addrB, 10, chain)
     tx2 := blockchain.NewUTXOTransaction(addrA, addrC, 7, chain)
 	fmt.Printf("%s tx1=%x (A->B 10)  tx2=%x (A->C 7)\n",name, tx1.ID[:4], tx2.ID[:4])

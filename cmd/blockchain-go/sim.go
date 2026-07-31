@@ -56,6 +56,6 @@ func runSim(){
     blocksA[0].Nonce=2323
 
     fmt.Println("node B Nonce :",nodeB.Chain.Blocks()[0].Nonce)
-    fmt.Println("address A %v",addrA)
-    fmt.Println("address B %v",addrB)
+    fmt.Printf("address A %v\n",addrA)
+    fmt.Printf("address B %v\n",addrB)
 }
