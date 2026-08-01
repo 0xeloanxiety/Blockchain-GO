@@ -178,20 +178,20 @@ func handleVersion(enc *gob.Encoder, dec *gob.Decoder, node *Node, msg Message, 
 	if myHeight==msg.Height{
 		if bytes.Equal(myTip,msg.TipHash){
 			fmt.Printf("[%s] in sync\n",node.Name)
-			if err:= enc.Encode(Message{Command:"ack",Genesis:myGenesis});err!=nil{
+			if err:= enc.Encode(Message{Command:"ack",Genesis:myGenesis,Height:myHeight,TipHash:myTip});err!=nil{
 				fmt.Printf("Error while encoding the reply: %v\n",err)
 			}
 		}else{
 			fmt.Printf("[%s] FORK at height N\n",node.Name)
-			if err:= enc.Encode(Message{Command:"ack",Genesis:myGenesis});err!=nil{
+			if err:= enc.Encode(Message{Command:"ack",Genesis:myGenesis,Height:myHeight,TipHash:myTip});err!=nil{
 				fmt.Printf("Error while encoding the reply: %v\n",err)
 			}
 		}
 		return
 	}
 	if myHeight>msg.Height{
-		fmt.Println("[%s] peer is behind\n",node.Name)
-		if err:= enc.Encode(Message{Command:"ack",Genesis:myGenesis});err!=nil{
+		fmt.Printf("[%s] peer is behind\n",node.Name)
+		if err:= enc.Encode(Message{Command:"ack",Genesis:myGenesis,Height:myHeight,TipHash:myTip});err!=nil{
 			fmt.Printf("Error while encoding the reply: %v\n",err)
 		}
 		return
@@ -207,39 +207,45 @@ func handleVersion(enc *gob.Encoder, dec *gob.Decoder, node *Node, msg Message, 
         	return
 		}
 
-		node.mu.Lock()
-		defer node.mu.Unlock()
-
 		if blocksMsg.Command!="blocks"{
 			fmt.Printf("[%s] unexpected reply %q to getblocks, ignoring\n", node.Name, blocksMsg.Command)
     		return
 		}
 		delta := blocksMsg.Blocks
-		if len(delta)==0{
-			return
-		}
-		heightBefore,myTip := tipOf(node.Chain)
-		if bytes.Equal(delta[0].PrevBlockHash,myTip){
-			for _, b := range blocksMsg.Blocks {
-				if err := node.Chain.AddBlock(b); err != nil{
-					if errors.Is(err, blockchain.ErrOrphan){
-						fmt.Printf("[%s] ORPHAN, dropping: %v\n", node.Name, err)
-					}else{
-						fmt.Printf("[%s] BAD BLOCK, disconnecting: %v\n", node.Name, err)
-					}
-					break
-				}
-			}
-		}else{
-			if err:= node.Chain.AdoptBranch(delta);err!=nil{
-				fmt.Printf("[%s] branch rejected: %v\n", node.Name, err)
-			}else{
-				heightAfter,_:= tipOf(node.Chain)
-				fmt.Printf("[%s] REORG: height %d -> %d\n", node.Name, heightBefore, heightAfter)
-			}
-		}
-		printChain(node.Name, node.Chain)
+		applyDelta(node,delta)
+
 	}
+}
+
+func applyDelta(node *Node, delta []*blockchain.Block){
+	if len(delta)==0{
+		return
+	}
+
+	node.mu.Lock()
+	defer node.mu.Unlock()
+
+	heightBefore,myTip := tipOf(node.Chain)
+	if bytes.Equal(delta[0].PrevBlockHash,myTip){
+		for _, b := range delta {
+			if err := node.Chain.AddBlock(b); err != nil{
+				if errors.Is(err, blockchain.ErrOrphan){
+					fmt.Printf("[%s] ORPHAN, dropping: %v\n", node.Name, err)
+				}else{
+					fmt.Printf("[%s] BAD BLOCK, disconnecting: %v\n", node.Name, err)
+				}
+				break
+			}
+		}
+	}else{
+		if err:= node.Chain.AdoptBranch(delta);err!=nil{
+			fmt.Printf("[%s] branch rejected: %v\n", node.Name, err)
+		}else{
+			heightAfter,_:= tipOf(node.Chain)
+			fmt.Printf("[%s] REORG: height %d -> %d\n", node.Name, heightBefore, heightAfter)
+		}
+	}
+	printChain(node.Name, node.Chain)
 }
 
 func peerLoop(node *Node,peers []string){
@@ -293,6 +299,13 @@ func handleConn(conn net.Conn, node *Node,skipCheck bool){
 			handleVersion(enc,dec,node,msg,skipCheck)
 		case "tx":
 			handleTx(node,msg)
+		case "getblocks":
+			node.mu.Lock()
+			ok := answerGetblocks(enc, node.Chain, msg.Locator)
+			node.mu.Unlock()
+			if !ok{
+				return
+			}
 		default:
 			fmt.Printf("[%s] unknown command %q, ignoring\n", node.Name, msg.Command)
 		}
@@ -343,6 +356,28 @@ func syncWith(peerAddr string, node *Node){
 		answerGetblocks(enc, node.Chain, reply.Locator)
 		node.mu.Unlock()
 		return
+	}
+
+	if reply.Command=="ack" && reply.Height>height{
+		fmt.Printf("[%s] behind: peer height %d > ours %d, pulling\n", node.Name, reply.Height, height)
+
+		node.mu.Lock()
+		locator:= node.Chain.Locator()
+		node.mu.Unlock()
+
+		if err:= enc.Encode(Message{Command:"getblocks",Locator:locator,Genesis:myGenesis});err!=nil{
+			log.Fatal(err)
+		}
+		var blockMsg Message
+		if err:= dec.Decode(&blockMsg);err!=nil{
+			log.Fatal(err)
+		}
+
+		if blockMsg.Command!="blocks"{
+			fmt.Printf("syncWith:[%s] unexpected reply %q to getblocks, ignoring\n", node.Name, blockMsg.Command)
+    		return
+		}
+		applyDelta(node,blockMsg.Blocks)
 	}
 }
 
