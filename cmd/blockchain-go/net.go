@@ -45,9 +45,9 @@ func printChain(name string, bc *blockchain.Blockchain){
 			}
 		}
 		if spends>0{
-            fmt.Printf("%d:%x(%d tx)", i, b.Hash[:4], spends)
+            fmt.Printf(" %d: %x(%d tx)", i, b.Hash[:4], spends)
 		}else{
-            fmt.Printf("%d:%x", i, b.Hash[:4])
+            fmt.Printf(" %d: %x", i, b.Hash[:4])
 		}
 	}
 	fmt.Println()
@@ -227,6 +227,7 @@ func applyDelta(node *Node, delta []*blockchain.Block){
 	defer node.mu.Unlock()
 
 	heightBefore,myTip := tipOf(node.Chain)
+	before := node.Chain.Blocks()
 	if bytes.Equal(delta[0].PrevBlockHash,myTip){
 		for _, b := range delta {
 			if err := node.Chain.AddBlock(b); err != nil{
@@ -244,6 +245,9 @@ func applyDelta(node *Node, delta []*blockchain.Block){
 		}else{
 			heightAfter,_:= tipOf(node.Chain)
 			fmt.Printf("[%s] REORG: height %d -> %d\n", node.Name, heightBefore, heightAfter)
+			readded, evicted := node.Pool.Reconcile(before, node.Chain)
+			fmt.Printf("[%s] mempool after reorg: %d re-added, %d evicted, size=%d\n",
+            node.Name, readded, evicted, node.Pool.Size())
 		}
 	}
 	node.save()
@@ -433,7 +437,7 @@ func openChain(dbPath, name string,deaf bool) (*blockchain.Blockchain, *bolt.DB)
 
 	genesisHash:= bc.GenesisHash();
 	if !deaf && !bytes.Equal(genesisHash,blockchain.GenesisBlock().Hash){
-		log.Fatal("[%s] chain in dbpath: %s has genesis %x, and ours is %x",name,dbPath,genesisHash[:4],blockchain.GenesisBlock().Hash[:4])
+		log.Fatalf("[%s] chain in dbpath: %s has genesis %x, and ours is %x",name,dbPath,genesisHash[:4],blockchain.GenesisBlock().Hash[:4])
 	}
 
 	height,_:=tipOf(bc);
@@ -442,8 +446,7 @@ func openChain(dbPath, name string,deaf bool) (*blockchain.Blockchain, *bolt.DB)
 	return bc,db;
 }
 
-func runDial(peerAddr,name string,rogue bool) {
-	fmt.Printf("hi")
+func runDial(peerAddr,name string,rogue,attack bool) {
     wallets, _ := blockchain.NewWallets()
     addrA := wallets.CreateWallet()
     addrB := wallets.CreateWallet()
@@ -477,28 +480,26 @@ func runDial(peerAddr,name string,rogue bool) {
 	sendTxs(peerAddr, chain, tx1, tx2, tx1)
 	printChain(name, chain)
 
-    // if err := chain.MineBlock([]*blockchain.Transaction{tx}); err != nil {
-    //     log.Fatal(err)
-    // }
+	if attack {
+    	fmt.Printf("[%s] waiting for the peer to mine those txs...\n", name)
+    	time.Sleep(8 * time.Second)
+    	syncWith(peerAddr, node) // pull whatever the peer mined
+    	printChain(name, chain)
 
-	// syncWith(":3001", chain)// this time listening node will request `blocks` and not the whole chain 
-	// printChain("[A]", chain)
+    	original := chain.Blocks()
+    	prefix := original[:len(original)-1] // drop the peer's newest block
+    	tip := prefix[len(prefix)-1]
+    	b1 := blockchain.NewBlock([]*blockchain.Transaction{blockchain.NewCoinbaseTX(addrA, "rival-1")}, tip.Hash)
+    	b2 := blockchain.NewBlock([]*blockchain.Transaction{blockchain.NewCoinbaseTX(addrA, "rival-2")}, b1.Hash)
 
-	// // Attacker is able to manipulate the previous transaction by again building new blocks
-	// original := chain.Blocks()
-    // prefix := original[:len(original)-1]
-    // tip := prefix[len(prefix)-1]
-    // b1 := blockchain.NewBlock([]*blockchain.Transaction{blockchain.NewCoinbaseTX(addrA, "manipulate-1")}, tip.Hash)
-    // b2 := blockchain.NewBlock([]*blockchain.Transaction{blockchain.NewCoinbaseTX(addrA, "manipulate-2")}, b1.Hash)
-
-	// badChain:=make([]*blockchain.Block,0,len(prefix)+2)
-    // badChain=append(badChain,prefix...)
-    // badChain=append(badChain,b1,b2)
-
-    // if err := chain.ReplaceChain(badChain); err != nil {
-    //     log.Fatal(err)
-    // }
-
-	// printChain("[A]", chain)
-	// syncWith(":3001",chain)
+    	rival := make([]*blockchain.Block, 0, len(prefix)+2)
+    	rival = append(rival, prefix...)
+    	rival = append(rival, b1, b2)
+    	if err := chain.ReplaceChain(rival); err != nil {
+    	    log.Fatal(err)
+    	}
+    	fmt.Printf("[%s] built a rival branch of height %d, forking at height %d\n", name, len(rival), len(prefix)-1)
+    	printChain(name, chain)
+    	syncWith(peerAddr, node) // push it
+	}
 }

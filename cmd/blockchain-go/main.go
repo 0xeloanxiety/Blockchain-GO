@@ -29,8 +29,9 @@ func main() {
 		    peer := dialCmd.String("peer", "localhost:3001", "address of the peer to dial")
 		    name := dialCmd.String("name", "A", "node name for log lines")
 		    rogue := dialCmd.Bool("rogue", false, "run on a rogue/forked genesis")
+			attack:= dialCmd.Bool("attack",false,"runs an attack");
 		    dialCmd.Parse(os.Args[2:])
-		    runDial(*peer, *name, *rogue)
+		    runDial(*peer, *name, *rogue,*attack)
 		    return
     	case "sim":
     	    runSim()

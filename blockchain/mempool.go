@@ -63,6 +63,57 @@ func (mp *Mempool) Add(tx *Transaction, bc *Blockchain) error {
 	return nil
 }
 
+func (mp *Mempool) Reconcile(dropped []*Block, bc *Blockchain)(int, int){
+	transactionSet:=make(map[string]bool);
+	
+	for _,b:= range bc.Blocks(){
+		for _,tx:= range b.Transactions{
+			s:= hex.EncodeToString(tx.ID);
+			transactionSet[s]=true;
+		}
+	}
+
+	//checking if the transaction in the mempool is already in the new chain
+	// discard:=0
+	// for _,pendingTx:= range mp.txs{
+	// 	pendingTxId:= pendingTx.ID;
+	// 	pendingTxIDEncodingString:=hex.EncodeToString(pendingTxId);
+	// 	if transactionSet[pendingTxIDEncodingString]{
+	// 		mp.Remove([]*Transaction{pendingTx});// this is already holding the lock, so I think it's fine 
+	// 		discard++;
+	// 	}
+	// }	
+
+	mp.mu.Lock()
+	var discardedTxs []*Transaction
+	for id, tx := range mp.txs {
+	    if transactionSet[id] {
+	        discardedTxs = append(discardedTxs, tx)
+	    }
+	}
+	mp.mu.Unlock()
+
+	mp.Remove(discardedTxs);
+	discard:=len(discardedTxs);
+
+	added:=0;
+	for _,block:=range dropped{
+		for _,tx:= range block.Transactions{
+			if tx.IsCoinbase(){
+				continue;
+			}
+			txIdInEncodedString:=hex.EncodeToString(tx.ID);
+			if transactionSet[txIdInEncodedString]{
+				continue;
+			}
+			if err:=mp.Add(tx,bc);err ==nil{
+				added++;
+			}
+		}
+	}
+	return added,discard;
+}
+
 func (mp *Mempool) Take(n int) []*Transaction{
 	mp.mu.Lock()
 	defer mp.mu.Unlock()

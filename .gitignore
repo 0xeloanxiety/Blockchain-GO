@@ -18,3 +18,5 @@ cmd/blockchain-go/blockchain-go
 blockchain.db
 /blockchainBin
 /wallet.dat
+*.dat
+*.db
