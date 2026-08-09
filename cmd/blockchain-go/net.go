@@ -12,6 +12,7 @@ import (
 	"strings"
 
     "github.com/0xeloanxiety/blockchain-go/blockchain"
+	bolt "go.etcd.io/bbolt"
 )
 
 type Message struct {
@@ -245,6 +246,7 @@ func applyDelta(node *Node, delta []*blockchain.Block){
 			fmt.Printf("[%s] REORG: height %d -> %d\n", node.Name, heightBefore, heightAfter)
 		}
 	}
+	node.save()
 	printChain(node.Name, node.Chain)
 }
 
@@ -272,6 +274,7 @@ func minerLoop(node *Node){
         }
 
 		node.Pool.Remove(txs)
+		node.save()
 		fmt.Printf("[%s] MINED a block with %d tx, mempool Size=%d\n", node.Name, len(txs), node.Pool.Size())
 		printChain(node.Name, node.Chain)
 		node.mu.Unlock()
@@ -381,23 +384,62 @@ func syncWith(peerAddr string, node *Node){
 	}
 }
 
-func runListen(port,name,peers string, deaf bool) {
-	var chain *blockchain.Blockchain
-	if deaf{
-		wallets, _ := blockchain.NewWallets()
-        addr := wallets.CreateWallet()
-        chain = blockchain.CreateBlockchain(addr)
-        fmt.Printf("%s DEAF: running on a ROGUE network, skipping its own genesis check\n",name)
-	}else{
-		chain=blockchain.NewBlockchain()
+func runListen(port,name,peers,dbPath string, deaf bool) {
+	chain,db:=openChain(dbPath,name,deaf);
+	if db!=nil{
+		defer db.Close();
 	}
-	node := &Node{Name: name, Chain:chain, Pool: blockchain.NewMempool(),Inbox: make(chan []*blockchain.Block, 4)}
+	
+	if chain==nil{
+		if deaf{
+			wallets, _ := blockchain.NewWallets()
+    	    addr := wallets.CreateWallet()
+    	    chain = blockchain.CreateBlockchain(addr)
+    	    fmt.Printf("%s DEAF: running on a ROGUE network, skipping its own genesis check\n",name)
+		}else{
+			chain=blockchain.NewBlockchain()
+		}
+	}
+	node := &Node{Name: name, Chain:chain,DB:db, Pool: blockchain.NewMempool(),Inbox: make(chan []*blockchain.Block, 4)}
 	fmt.Printf("%s genesis %x (height %d)\n",name, node.Chain.GenesisHash()[:4], len(node.Chain.Blocks()))
+	node.save()// we don't put a lock around here as till this point no go-routine has started, so we can put the lock here.
+
     go minerLoop(node)
 	if peers!=""{
 		go peerLoop(node,strings.Split(peers,","))
 	}
     listen(":"+port, node,deaf)
+}
+
+func openChain(dbPath, name string,deaf bool) (*blockchain.Blockchain, *bolt.DB) {
+    if dbPath == "" {
+        return nil, nil
+    }
+    db, err := bolt.Open(dbPath, 0600, nil)
+    if err != nil {
+        log.Fatalf("open %s: %v", dbPath, err)
+    }
+
+	bc,err:=blockchain.LoadFromDB(db);
+	if err!=nil {
+		fmt.Printf("[%s] %s has no chain yet, starting from genesis\n", name, dbPath);
+		return nil,db;
+	}
+
+	isValid:= bc.IsValid();
+	if !isValid{
+		log.Fatalf("[%s] chain in %s is invalid, refusing to start", name, dbPath)
+	}
+
+	genesisHash:= bc.GenesisHash();
+	if !deaf && !bytes.Equal(genesisHash,blockchain.GenesisBlock().Hash){
+		log.Fatal("[%s] chain in dbpath: %s has genesis %x, and ours is %x",name,dbPath,genesisHash[:4],blockchain.GenesisBlock().Hash[:4])
+	}
+
+	height,_:=tipOf(bc);
+	fmt.Printf("Height of the Blockchain :%v\n",height);
+
+	return bc,db;
 }
 
 func runDial(peerAddr,name string,rogue bool) {

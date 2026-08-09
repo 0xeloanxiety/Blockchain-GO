@@ -18,10 +18,11 @@ func main() {
     		listenCmd := flag.NewFlagSet("listen", flag.ExitOnError)
     		port := listenCmd.String("port", "3001", "port to listen on")
     		name := listenCmd.String("name", "B", "node name for log lines")
+			dbPath := listenCmd.String("db", "", "path to the node's db file (empty = memory only)")
     		deaf := listenCmd.Bool("deaf", false, "skip genesis check (rogue listener)")
 			peers:= listenCmd.String("peers","","comma-seperated peer addresses")
     		listenCmd.Parse(os.Args[2:])
-    		runListen(*port, *name, *peers,*deaf)
+    		runListen(*port, *name, *peers,*dbPath,*deaf)
     		return
 		case "dial":
 		    dialCmd := flag.NewFlagSet("dial", flag.ExitOnError)
@@ -34,7 +35,7 @@ func main() {
     	case "sim":
     	    runSim()
     	    return
-    	}
+		}
 	}
 	db, err := bolt.Open("blockchain.db", 0600, nil)
 	if err != nil {
