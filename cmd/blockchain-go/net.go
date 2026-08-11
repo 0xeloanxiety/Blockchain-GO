@@ -64,18 +64,12 @@ func blocksAfter(bc *blockchain.Blockchain, hash []byte) ([]*blockchain.Block, b
 }
 
 func answerGetblocks(enc *gob.Encoder, bc *blockchain.Blockchain, locator [][]byte) bool {
-	for _, hash := range locator {
-		if i := bc.FindBlock(hash); i >= 0 {
-			delta := bc.Blocks()[i+1:]
-			if err := enc.Encode(Message{Command: "blocks", Blocks: delta}); err != nil {
-				log.Fatal(err)
-			}
-			fmt.Printf("-> blocks{%d}  (common ancestor at height %d)\n", len(delta), i)
-			return true
-		}
-	}
-	fmt.Println("-> no common ancestor found in locator, disconnecting")
-	return false
+	delta, ancestor, err := findDelta(bc, locator)
+  	if err != nil {
+    	fmt.Printf("could not copy blocks: %v\n", err)
+    	    return false
+    }
+	return sendDelta(enc, delta, ancestor)
 }
 
 func handleTx(node *Node, msg Message){
@@ -85,7 +79,7 @@ func handleTx(node *Node, msg Message){
 	}
 	
 	node.mu.Lock()
-	err:= node.Pool.Add(msg.Tx,node.Chain);
+	err:= node.Pool.Add(msg.Tx,node.Chain)
 	node.mu.Unlock()
 
 	if err!=nil{
@@ -241,6 +235,9 @@ func applyDelta(node *Node, delta []*blockchain.Block){
 		}
 	}else{
 		if err:= node.Chain.AdoptBranch(delta);err!=nil{
+			if errors.Is(err, blockchain.ErrNotLonger){
+				fmt.Printf("[%s] side branch ignored (ours is still longest)\n", node.Name)
+			}
 			fmt.Printf("[%s] branch rejected: %v\n", node.Name, err)
 		}else{
 			heightAfter,_:= tipOf(node.Chain)
@@ -252,6 +249,29 @@ func applyDelta(node *Node, delta []*blockchain.Block){
 	}
 	node.save()
 	printChain(node.Name, node.Chain)
+}
+
+func findDelta(bc *blockchain.Blockchain, locator [][]byte) ([]*blockchain.Block, int, error){
+	for _,hash:= range locator{
+		if i:=bc.FindBlock(hash);i>=0{
+			delta,err:=blockchain.CopyBlocks(bc.Blocks()[i+1:])
+			if err!=nil{
+				return nil,0,err
+			}
+			fmt.Printf("-> blocks{%d}  (common ancestor at height %d)\n", len(delta), i)
+			return delta,i,nil
+		}
+	}
+	fmt.Println("-> no common ancestor found in locator, disconnecting")
+	return nil,-1,nil
+}
+
+func sendDelta(enc *gob.Encoder, delta []*blockchain.Block, ancestor int) bool{
+	if ancestor==-1{
+		return false;
+	}
+	err:= enc.Encode(Message{Command:"blocks",Blocks:delta})
+	return err==nil
 }
 
 func peerLoop(node *Node,peers []string){
@@ -308,8 +328,12 @@ func handleConn(conn net.Conn, node *Node,skipCheck bool){
 			handleTx(node,msg)
 		case "getblocks":
 			node.mu.Lock()
-			ok := answerGetblocks(enc, node.Chain, msg.Locator)
+			delta,ancestor,err:=findDelta(node.Chain,msg.Locator)
 			node.mu.Unlock()
+			if err!=nil{
+				return
+			}
+			ok:= sendDelta(enc,delta,ancestor)
 			if !ok{
 				return
 			}
@@ -360,8 +384,15 @@ func syncWith(peerAddr string, node *Node){
 	
 	if reply.Command=="getblocks"{
 		node.mu.Lock()
-		answerGetblocks(enc, node.Chain, reply.Locator)
+		delta,ancestor,err:=findDelta(node.Chain,reply.Locator)
 		node.mu.Unlock()
+		if err!=nil{
+			return
+		}
+		ok:= sendDelta(enc,delta,ancestor)
+		if !ok{
+			return
+		}
 		return
 	}
 
@@ -389,9 +420,9 @@ func syncWith(peerAddr string, node *Node){
 }
 
 func runListen(port,name,peers,dbPath string, deaf bool) {
-	chain,db:=openChain(dbPath,name,deaf);
+	chain,db:=openChain(dbPath,name,deaf)
 	if db!=nil{
-		defer db.Close();
+		defer db.Close()
 	}
 	
 	if chain==nil{
@@ -404,7 +435,7 @@ func runListen(port,name,peers,dbPath string, deaf bool) {
 			chain=blockchain.NewBlockchain()
 		}
 	}
-	node := &Node{Name: name, Chain:chain,DB:db, Pool: blockchain.NewMempool(),Inbox: make(chan []*blockchain.Block, 4)}
+	node := &Node{Name: name, Chain:chain,DB:db, Pool: blockchain.NewMempool()}
 	fmt.Printf("%s genesis %x (height %d)\n",name, node.Chain.GenesisHash()[:4], len(node.Chain.Blocks()))
 	node.save()// we don't put a lock around here as till this point no go-routine has started, so we can put the lock here.
 
@@ -424,26 +455,26 @@ func openChain(dbPath, name string,deaf bool) (*blockchain.Blockchain, *bolt.DB)
         log.Fatalf("open %s: %v", dbPath, err)
     }
 
-	bc,err:=blockchain.LoadFromDB(db);
+	bc,err:=blockchain.LoadFromDB(db)
 	if err!=nil {
-		fmt.Printf("[%s] %s has no chain yet, starting from genesis\n", name, dbPath);
-		return nil,db;
+		fmt.Printf("[%s] %s has no chain yet, starting from genesis\n", name, dbPath)
+		return nil,db
 	}
 
-	isValid:= bc.IsValid();
+	isValid:= bc.IsValid()
 	if !isValid{
 		log.Fatalf("[%s] chain in %s is invalid, refusing to start", name, dbPath)
 	}
 
-	genesisHash:= bc.GenesisHash();
+	genesisHash:= bc.GenesisHash()
 	if !deaf && !bytes.Equal(genesisHash,blockchain.GenesisBlock().Hash){
 		log.Fatalf("[%s] chain in dbpath: %s has genesis %x, and ours is %x",name,dbPath,genesisHash[:4],blockchain.GenesisBlock().Hash[:4])
 	}
 
-	height,_:=tipOf(bc);
-	fmt.Printf("Height of the Blockchain :%v\n",height);
+	height,_:=tipOf(bc)
+	fmt.Printf("Height of the Blockchain :%v\n",height)
 
-	return bc,db;
+	return bc,db
 }
 
 func runDial(peerAddr,name string,rogue,attack bool) {
@@ -465,7 +496,7 @@ func runDial(peerAddr,name string,rogue,attack bool) {
         chain = blockchain.NewBlockchain()
 	}	
 
-	node := &Node{Name: name, Chain:chain, Pool: blockchain.NewMempool(),Inbox: make(chan []*blockchain.Block, 4)}
+	node := &Node{Name: name, Chain:chain, Pool: blockchain.NewMempool()}
 	//Building and mining an honest tx 
 	honestTx:= blockchain.NewCoinbaseTX(addrA,"t1")
 	err:=chain.MineBlock([]*blockchain.Transaction{honestTx})

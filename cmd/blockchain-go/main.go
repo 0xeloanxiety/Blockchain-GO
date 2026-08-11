@@ -33,9 +33,6 @@ func main() {
 		    dialCmd.Parse(os.Args[2:])
 		    runDial(*peer, *name, *rogue,*attack)
 		    return
-    	case "sim":
-    	    runSim()
-    	    return
 		}
 	}
 	db, err := bolt.Open("blockchain.db", 0600, nil)

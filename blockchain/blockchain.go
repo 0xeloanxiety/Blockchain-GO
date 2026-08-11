@@ -12,6 +12,7 @@ import (
 var (
     ErrOrphan       = errors.New("orphan: parent not found")
     ErrInvalidBlock = errors.New("invalid block")
+	ErrNotLonger    = errors.New("incoming chain is not longer; keeping ours")
 )
 
 type Blockchain struct {
@@ -239,19 +240,12 @@ func (bc *Blockchain) spentOutpoints() map[string]bool {
 
 func (bc *Blockchain) ReplaceChain(newBlocks []*Block) error{
 	if len(newBlocks)<=len(bc.blocks){
-		return errors.New("incoming chain is not longer; keeping ours")
+		return ErrNotLonger
 	}
 
-	cloned := make([]*Block, len(newBlocks))
-	for i, b := range newBlocks {
-    	data, err := encodeBlock(b)
-    	if err != nil {
-			return err
-		}
-    	cloned[i], err = decodeBlock(data)   // fresh memory, no shared pointer
-    	if err != nil {
-			return err 
-		}
+	cloned,err := CopyBlocks(newBlocks);
+	if err!=nil{
+		return fmt.Errorf("chain copy is unsuccessful %w", err)
 	}
 
     if err := validateChain(cloned); err != nil {
@@ -260,6 +254,21 @@ func (bc *Blockchain) ReplaceChain(newBlocks []*Block) error{
 	
 	bc.blocks=cloned
 	return nil
+}
+
+func CopyBlocks(blocks []*Block) ([]*Block, error) {
+	cloneChain:=make([]*Block,len(blocks));
+	for i, b := range blocks {
+    	data, err := encodeBlock(b)
+    	if err != nil {
+			return nil,err
+		}
+    	cloneChain[i], err = decodeBlock(data)   // fresh memory, no shared pointer
+    	if err != nil {
+			return nil,err 
+		}
+	}
+	return cloneChain,nil;
 }
 
 func (bc *Blockchain) FindBlock(hash []byte)int{
