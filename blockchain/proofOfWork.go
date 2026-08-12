@@ -17,10 +17,11 @@ type ProofOfWork struct{
 
 func NewProofOfWork(b *Block) *ProofOfWork{
 	target:=big.NewInt(1)
-	target.Lsh(target,uint(256-targetBits))
+	target.Lsh(target,uint(256-targetBits))// left shifting 1 to 240 places, which makes the target as 2^240
 	return &ProofOfWork{b,target}
 }
 
+// Prepares data every time, a new `nonce` is considered in the Run() function
 func (pow *ProofOfWork)prepareData(nonce int) []byte{
 	data:=bytes.Join([][]byte{
 		pow.block.PrevBlockHash,
@@ -38,6 +39,7 @@ func (pow *ProofOfWork)Run() (int,[]byte){
 	var hash [32]byte
 	nonce:=0
 
+	// nonce might not even able to find the hashInt lower than 2^240, but that's very very low probablity in this difficulty setting
 	for nonce< math.MaxInt64{
 		data:=pow.prepareData(nonce)
 		hash=sha256.Sum256(data)

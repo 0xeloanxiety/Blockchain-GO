@@ -9,7 +9,6 @@ import (
 	"errors"
 	"io"
 	"time"
-	"strings"
 
     "github.com/0xeloanxiety/blockchain-go/blockchain"
 	bolt "go.etcd.io/bbolt"
@@ -90,10 +89,10 @@ func handleTx(node *Node, msg Message){
 	fmt.Printf("[%s] txID %x accepted, mempool Size=%d\n", node.Name, msg.Tx.ID[:4], node.Pool.Size())
 }
 
-func sendTxs(peerAddr string, bc *blockchain.Blockchain, txs ...*blockchain.Transaction) {
+func sendTxs(peerAddr string, bc *blockchain.Blockchain, txs ...*blockchain.Transaction) error {
     conn, err := net.Dial("tcp", peerAddr)
     if err != nil {
-        log.Fatalf("dial %s: %v", peerAddr, err)
+        return fmt.Errorf("dial %s: %w (is the node running?)", peerAddr, err)
     }
     defer conn.Close()
 
@@ -102,42 +101,40 @@ func sendTxs(peerAddr string, bc *blockchain.Blockchain, txs ...*blockchain.Tran
 
     height, tip := tipOf(bc)
     if err := enc.Encode(versionMsg(bc)); err != nil {
-        log.Fatal(err)
+        return err
     }
 
 	fmt.Printf("-> version{height:%d tip:%x genesis:%x}\n", height, tip[:4], bc.GenesisHash()[:4])
 
     var reply Message
     if err := dec.Decode(&reply); err != nil {
-        log.Fatal(err)
+        return err
     }
     fmt.Printf("<- %s\n", reply.Command)
 
 	if reply.Command == "reject" {
-    	fmt.Printf("<- reject (genesis mismatch, disconnecting)\n")
-    	return
+    	return fmt.Errorf("peer rejected us (genesis mismatch)")
 	}
 
 	if !bytes.Equal(reply.Genesis, bc.GenesisHash()) {
-    	fmt.Printf("<- peer genesis %x != our %x, disconnecting\n", reply.Genesis[:4], bc.GenesisHash()[:4])
-    	return
+    	return fmt.Errorf("peer genesis %x != our %x", reply.Genesis[:4], bc.GenesisHash()[:4])
 	}
 
 	if reply.Command == "getblocks" {
 		if !answerGetblocks(enc, bc, reply.Locator) {
-			return
+			return fmt.Errorf("failed to answer peer's getblocks")
 		}
 	} else if reply.Command != "ack" {
-		fmt.Printf("<- unexpected reply %q to version, disconnecting\n", reply.Command)
-		return
+		return fmt.Errorf("unexpected reply %q to version", reply.Command)
 	}
 
     for _, tx := range txs {
         if err := enc.Encode(Message{Command: "tx", Tx: tx}); err != nil {
-            log.Fatal(err)
+            return err
         }
         fmt.Printf("-> tx{%x}\n", tx.ID[:4])
     }
+    return nil
 }
 
 func listen(addr string, node *Node,skipCheck bool){
@@ -419,96 +416,125 @@ func syncWith(peerAddr string, node *Node){
 	}
 }
 
-func runListen(port,name,peers,dbPath string, deaf bool) {
-	chain,db:=openChain(dbPath,name,deaf)
-	if db!=nil{
+func runListen(port, name, dbPath, walletPath string, peers []string, deaf bool) error {
+	chain, db, err := openChain(dbPath, name, deaf)
+	if err != nil {
+		return err
+	}
+	if db != nil {
 		defer db.Close()
 	}
-	
-	if chain==nil{
-		if deaf{
-			wallets, _ := blockchain.NewWallets()
-    	    addr := wallets.CreateWallet()
-    	    chain = blockchain.CreateBlockchain(addr)
-    	    fmt.Printf("%s DEAF: running on a ROGUE network, skipping its own genesis check\n",name)
-		}else{
-			chain=blockchain.NewBlockchain()
+
+	if chain == nil {
+		if deaf {
+			wallets, err := blockchain.NewWallets(walletPath)
+			if err != nil {
+				return err
+			}
+			addr := wallets.CreateWallet()
+			if err := wallets.Save(); err != nil {
+				return err
+			}
+			chain = blockchain.CreateBlockchain(addr)
+			fmt.Printf("%s DEAF: running on a ROGUE network, skipping its own genesis check\n", name)
+		} else {
+			chain = blockchain.NewBlockchain()
 		}
 	}
-	node := &Node{Name: name, Chain:chain,DB:db, Pool: blockchain.NewMempool()}
-	fmt.Printf("%s genesis %x (height %d)\n",name, node.Chain.GenesisHash()[:4], len(node.Chain.Blocks()))
-	node.save()// we don't put a lock around here as till this point no go-routine has started, so we can put the lock here.
+	node := &Node{Name: name, Chain: chain, DB: db, Pool: blockchain.NewMempool()}
+	fmt.Printf("%s genesis %x (height %d)\n", name, node.Chain.GenesisHash()[:4], len(node.Chain.Blocks()))
+	node.save() // we don't put a lock around here as till this point no go-routine has started, so we can put the lock here.
 
-    go minerLoop(node)
-	if peers!=""{
-		go peerLoop(node,strings.Split(peers,","))
+	go minerLoop(node)
+	if len(peers) > 0 {
+		go peerLoop(node, peers)
 	}
-    listen(":"+port, node,deaf)
+	listen(":"+port, node, deaf)
+	return nil
 }
 
-func openChain(dbPath, name string,deaf bool) (*blockchain.Blockchain, *bolt.DB) {
+func openChain(dbPath, name string, deaf bool) (*blockchain.Blockchain, *bolt.DB, error) {
     if dbPath == "" {
-        return nil, nil
+        return nil, nil, nil
     }
     db, err := bolt.Open(dbPath, 0600, nil)
     if err != nil {
-        log.Fatalf("open %s: %v", dbPath, err)
+        return nil, nil, fmt.Errorf("open %s: %w", dbPath, err)
     }
 
 	bc,err:=blockchain.LoadFromDB(db)
 	if err!=nil {
 		fmt.Printf("[%s] %s has no chain yet, starting from genesis\n", name, dbPath)
-		return nil,db
+		return nil,db,nil
 	}
 
 	isValid:= bc.IsValid()
 	if !isValid{
-		log.Fatalf("[%s] chain in %s is invalid, refusing to start", name, dbPath)
+		db.Close()
+		return nil, nil, fmt.Errorf("[%s] chain in %s is invalid, refusing to start", name, dbPath)
 	}
 
 	genesisHash:= bc.GenesisHash()
 	if !deaf && !bytes.Equal(genesisHash,blockchain.GenesisBlock().Hash){
-		log.Fatalf("[%s] chain in dbpath: %s has genesis %x, and ours is %x",name,dbPath,genesisHash[:4],blockchain.GenesisBlock().Hash[:4])
+		db.Close()
+		return nil, nil, fmt.Errorf("[%s] chain in %s has genesis %x, but ours is %x",name,dbPath,genesisHash[:4],blockchain.GenesisBlock().Hash[:4])
 	}
 
 	height,_:=tipOf(bc)
-	fmt.Printf("Height of the Blockchain :%v\n",height)
+	fmt.Printf("[%s] loaded %s at height %d\n", name, dbPath, height)
 
-	return bc,db
+	return bc,db,nil
 }
 
-func runDial(peerAddr,name string,rogue,attack bool) {
-    wallets, _ := blockchain.NewWallets()
+func runDial(peerAddr, name, walletPath string, rogue, attack bool) error {
+    wallets, err := blockchain.NewWallets(walletPath)
+    if err != nil {
+        return err
+    }
     addrA := wallets.CreateWallet()
     addrB := wallets.CreateWallet()
 	addrC := wallets.CreateWallet()
 
-    wallets.SaveToFile("wallet.dat")
+    if err := wallets.Save(); err != nil {
+        return err
+    }
 	fmt.Printf("address A %v\n",addrA)
     fmt.Printf("address B %v\n",addrB)
-	fmt.Printf("address B %v\n",addrC)
+	fmt.Printf("address C %v\n",addrC)
 
     var chain *blockchain.Blockchain
     if rogue {
-        chain = blockchain.CreateBlockchain(addrA)   
-        fmt.Printf("%x running on a ROGUE network\n",name)
+        chain = blockchain.CreateBlockchain(addrA)
+        fmt.Printf("%s running on a ROGUE network\n",name)
     } else {
         chain = blockchain.NewBlockchain()
-	}	
+	}
 
 	node := &Node{Name: name, Chain:chain, Pool: blockchain.NewMempool()}
-	//Building and mining an honest tx 
+	//Building and mining an honest tx
 	honestTx:= blockchain.NewCoinbaseTX(addrA,"t1")
-	err:=chain.MineBlock([]*blockchain.Transaction{honestTx})
-	if err!=nil{
-		log.Fatal(err)
+	if err:=chain.MineBlock([]*blockchain.Transaction{honestTx}); err!=nil{
+		return err
 	}
 	syncWith(peerAddr,node)
-    tx1 := blockchain.NewUTXOTransaction(addrA, addrB, 10, chain)
-    tx2 := blockchain.NewUTXOTransaction(addrA, addrC, 7, chain)
+
+	walletA, err := wallets.GetWallet(addrA)
+	if err != nil {
+		return err
+	}
+    tx1, err := blockchain.NewUTXOTransaction(walletA, addrB, 10, chain)
+    if err != nil {
+        return err
+    }
+    tx2, err := blockchain.NewUTXOTransaction(walletA, addrC, 7, chain)
+    if err != nil {
+        return err
+    }
 	fmt.Printf("%s tx1=%x (A->B 10)  tx2=%x (A->C 7)\n",name, tx1.ID[:4], tx2.ID[:4])
 
-	sendTxs(peerAddr, chain, tx1, tx2, tx1)
+	if err := sendTxs(peerAddr, chain, tx1, tx2, tx1); err != nil {
+		return err
+	}
 	printChain(name, chain)
 
 	if attack {
@@ -527,10 +553,11 @@ func runDial(peerAddr,name string,rogue,attack bool) {
     	rival = append(rival, prefix...)
     	rival = append(rival, b1, b2)
     	if err := chain.ReplaceChain(rival); err != nil {
-    	    log.Fatal(err)
+    	    return err
     	}
     	fmt.Printf("[%s] built a rival branch of height %d, forking at height %d\n", name, len(rival), len(prefix)-1)
     	printChain(name, chain)
     	syncWith(peerAddr, node) // push it
 	}
+	return nil
 }

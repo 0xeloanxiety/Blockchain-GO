@@ -1,6 +1,7 @@
 package blockchain
 
 import (
+	"fmt"
 	"log"
 	"bytes"
 	"math/big"
@@ -20,6 +21,8 @@ type Wallet struct{
 	PublicKey []byte
 }
 
+// 256-bit long private key is generated
+// ecdsa.Private key consists of two fields -> D *big.Int & PublicKey(this consists of Curve, X&Y)
 func newKeyPair() (ecdsa.PrivateKey, []byte){
 	curve:=elliptic.P256()
 	privateKeyPtr,err:= ecdsa.GenerateKey(curve,rand.Reader)
@@ -43,14 +46,21 @@ func NewWallet() *Wallet{
 	return &Wallet{privKey,pubKey}
 }
 
-// gobWallet is the serializable form of a Wallet. We only store the private
-// key scalar D (plus the public key bytes); the curve is always P256 and is
-// rebuilt on decode, avoiding gob's inability to encode elliptic.Curve.
+/** 
+* gobWallet is the serializable form of a Wallet. We only store the private
+* key scalar D (plus the public key bytes); the curve is always P256 and is
+* rebuilt on decode, avoiding gob's inability to encode elliptic.Curve.
+*/
 type gobWallet struct{
 	D []byte
 	PublicKey []byte
 }
 
+/**
+* This function will be used internally when encoding, Saving the Wallets into file,this method
+* overrides the default way of encoding Wallet (which was not possible due to gob's inability to encode)
+* For more detail, head over to README.
+*/
 func (w Wallet) GobEncode() ([]byte,error){
 	var buf bytes.Buffer
 	enc:= gob.NewEncoder(&buf)
@@ -61,6 +71,11 @@ func (w Wallet) GobEncode() ([]byte,error){
 	return buf.Bytes(),err
 }
 
+/**
+* This function will be used internally when decoding,loading the Wallets from the file,this method
+* overrides the default way of decoding Wallet (which was not possible due to gob's inability to decode)
+* For more detail, head over to README.
+*/
 func (w *Wallet) GobDecode(data []byte) error{
 	var gw gobWallet
 	dec:= gob.NewDecoder(bytes.NewReader(data))
@@ -80,6 +95,7 @@ func (w *Wallet) GobDecode(data []byte) error{
 	return nil
 }
 
+// Returns the Address by hashing the PublicKey and returns the 20 bytes
 func HashPublicKey(pubKey []byte) []byte{
 	hashedKey:= sha256.Sum256(pubKey)
 
@@ -107,5 +123,14 @@ func (w Wallet) GetAddress() []byte{
 	address := Base58Encode(fullPayload)
 
 	return address
+}
+
+// Checks if the address is correct and returns the PublicKeyHash by removing the version and checksum from the address
+func AddressToPubKeyHash(address string) ([]byte, error) {
+	if !ValidateAddress(address) {
+		return nil, fmt.Errorf("invalid address %q", address)
+	}
+	decoded := Base58Decode([]byte(address))
+	return decoded[1 : len(decoded)-addressChecksumLen], nil
 }
 

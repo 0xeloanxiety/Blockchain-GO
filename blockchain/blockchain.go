@@ -5,7 +5,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"crypto/ecdsa"
-	"log"
 	"fmt"
 )
 
@@ -100,82 +99,67 @@ func validateChain(blocks []*Block) error{
 	return nil
 }
 
-func (bc *Blockchain) FindUnspentTransactions(pubKeyHash []byte) []Transaction{
-	var unspentTXs []Transaction
-	spentTXOs:= make(map[string][]int)
-
-	blocks:=bc.Blocks()
-	for i:=len(blocks)-1;i>=0;i--{//backward traversal to avoid over-count
-		block:= blocks[i]
-		
-		for j:= len(block.Transactions)-1;j>=0;j--{// to avoid over-count inside the block
-			tx:=block.Transactions[j]
-			txID:=hex.EncodeToString(tx.ID)
-
-			OuterLoop:
-				for outId, out:= range tx.Vout{
-					if spentTXOs[txID]!=nil {
-						for _,spentOut:=range spentTXOs[txID]{
-							if spentOut==outId{
-								continue OuterLoop
-							}
-						}
-					}
-
-					if out.IsLockedWithKey(pubKeyHash){
-						unspentTXs=append(unspentTXs,*tx)
-					}
-				}
-				if !tx.IsCoinbase(){
-					for _,in := range tx.Vin{
-						if in.UsesKey(pubKeyHash){
-							inTxID:=hex.EncodeToString(in.Txid)
-							spentTXOs[inTxID]=append(spentTXOs[inTxID],in.Vout)
-						}
-					}
-				}
-		}
-	}
-	return unspentTXs
-} 
-
-func (bc *Blockchain) FindUTXO(pubKeyHash []byte) []TxOutput {
-    var UTXOs []TxOutput
-    unspentTransactions := bc.FindUnspentTransactions(pubKeyHash)
-
-    for _, tx := range unspentTransactions {
-        for _, out := range tx.Vout {
-            if out.IsLockedWithKey(pubKeyHash) {
-                UTXOs = append(UTXOs, out)
-            }
-        }
-    }
-
-    return UTXOs
+type UTXO struct {
+	TxID  []byte
+	Index int
+	Out   TxOutput
 }
 
-func (bc *Blockchain) FindSpendableOutputs(pubKeyHash []byte, amount int) (int, map[string][]int) {
-    unspentOutputs := make(map[string][]int)
-    unspentTXs := bc.FindUnspentTransactions(pubKeyHash)
-    accumulated := 0
+// This function first gets all the spent Outpoints and then check if the output belong to the user with `pubKeyHash` and then if that outpoint is already spent or not.
+func (bc *Blockchain) FindUTXOs(pubKeyHash []byte) []UTXO {
+	spent := bc.spentOutpoints()
 
-	Work:
-		for _, tx := range unspentTXs {
-			txID := hex.EncodeToString(tx.ID)
-
+	var utxos []UTXO
+	for _, block := range bc.Blocks() {
+		for _, tx := range block.Transactions {
 			for outIdx, out := range tx.Vout {
-				if out.IsLockedWithKey(pubKeyHash) && accumulated < amount {
-					accumulated += out.Value
-					unspentOutputs[txID] = append(unspentOutputs[txID], outIdx)
-
-					if accumulated >= amount {
-						break Work
-					}
+				if !out.IsLockedWithKey(pubKeyHash) {
+					continue
 				}
+				if spent[outpointKey(tx.ID, outIdx)] {
+					continue
+				}
+				utxos = append(utxos, UTXO{TxID: tx.ID, Index: outIdx, Out: out})
 			}
 		}
+	}
+	return utxos
+}
 
-    return accumulated, unspentOutputs
+// Balance sums the outputs spendable by pubKeyHash.
+func (bc *Blockchain) Balance(pubKeyHash []byte) int {
+	balance := 0
+	for _, utxo := range bc.FindUTXOs(pubKeyHash) {
+		balance += utxo.Out.Value
+	}
+	return balance
+}
+
+func (bc *Blockchain) FindUTXO(pubKeyHash []byte) []TxOutput {
+	utxos := bc.FindUTXOs(pubKeyHash)
+
+	outputs := make([]TxOutput, 0, len(utxos))
+	for _, utxo := range utxos {
+		outputs = append(outputs, utxo.Out)
+	}
+	return outputs
+}
+
+// FindSpendableOutputs picks outputs to cover amount, returning how much it managed to gather and the outpoints it chose, grouped by transaction ID.
+func (bc *Blockchain) FindSpendableOutputs(pubKeyHash []byte, amount int) (int, map[string][]int) {
+	unspentOutputs := make(map[string][]int)
+	accumulated := 0
+
+	for _, utxo := range bc.FindUTXOs(pubKeyHash) {
+		if accumulated >= amount {
+			break
+		}
+		txID := hex.EncodeToString(utxo.TxID)
+		accumulated += utxo.Out.Value
+		unspentOutputs[txID] = append(unspentOutputs[txID], utxo.Index)
+	}
+
+	return accumulated, unspentOutputs
 }
 
 
@@ -191,16 +175,17 @@ func (bc *Blockchain) FindTransaction(ID []byte)(Transaction,error){
 }
 
 
-func (bc *Blockchain) SignTransaction(tx *Transaction, privKey ecdsa.PrivateKey){
+func (bc *Blockchain) SignTransaction(tx *Transaction, privKey ecdsa.PrivateKey) error{
 	prevTXs:= make(map[string]Transaction)
 	for _,vin:= range tx.Vin{
 		prevTx,err:= bc.FindTransaction(vin.Txid)
 		if err!=nil{
-			log.Panic(err)
+			return fmt.Errorf("signing input %x: %w", vin.Txid, err)
 		}
 		prevTXs[hex.EncodeToString(prevTx.ID)]=prevTx
 	}
 	tx.Sign(privKey,prevTXs)
+	return nil
 }
 
 func (bc *Blockchain) VerifyTransaction(tx *Transaction)error{
@@ -280,6 +265,7 @@ func (bc *Blockchain) FindBlock(hash []byte)int{
 	return -1
 }
 
+// This function returns hash of 10 most recent blocks to another peer Node so that they can Identify how behind they are from this sending node, and then doubles the gap after 10 last blocks are included on every step untill genesis
 func (bc *Blockchain) Locator() [][]byte {
 	var locator [][]byte
 	blocks:=bc.Blocks()

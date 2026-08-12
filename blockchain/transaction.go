@@ -48,6 +48,11 @@ func NewCoinbaseTX(to, data string) *Transaction{
 	return &tx
 }
 
+// Taking `height` and `to` makes the data unique as well as deterministic 
+func NewMinerCoinbaseTX(to string, height int) *Transaction {
+	return NewCoinbaseTX(to, fmt.Sprintf("Reward to '%s' at height %d", to, height))
+}
+
 func writeBytes(buf *bytes.Buffer, b []byte) {
     buf.Write(IntToHex(int64(len(b))))
     buf.Write(b)
@@ -95,40 +100,53 @@ func (tx Transaction) IsCoinbase() bool {
     return len(tx.Vin) == 1 && len(tx.Vin[0].Txid) == 0 && tx.Vin[0].Vout == -1
 }
 
-func NewUTXOTransaction(from, to string, amount int, bc *Blockchain) *Transaction {
+// NewUTXOTransaction builds a signed transaction moving amount from the given
+// wallet to the address to, returning any change to the sender.
+//
+// The wallet is passed in rather than loaded from disk here: which wallet file
+// to read is a decision for the caller, not for the transaction layer.
+func NewUTXOTransaction(from *Wallet, to string, amount int, bc *Blockchain) (*Transaction, error) {
     var inputs []TxInput
     var outputs []TxOutput
 
-	wallets,_:=NewWallets()
-	walletFrom:= wallets.GetWallet(from)
+	if amount <= 0 {
+		return nil, fmt.Errorf("amount must be positive, got %d", amount)
+	}
+	if !ValidateAddress(to) {
+		return nil, fmt.Errorf("invalid recipient address %q", to)
+	}
 
-	pubKeyHash:= HashPublicKey(walletFrom.PublicKey)
+	fromAddress := string(from.GetAddress())
+	pubKeyHash := HashPublicKey(from.PublicKey)
+
 	acc, validOutputs := bc.FindSpendableOutputs(pubKeyHash, amount)
     if acc < amount {
-        log.Panic("ERROR: Not enough funds")
+        return nil, fmt.Errorf("not enough funds: %s holds %d, tried to send %d", fromAddress, acc, amount)
     }
 
     for txid, outs := range validOutputs {
         txID, err := hex.DecodeString(txid)
         if err != nil {
-            log.Panic(err)
+            return nil, err
         }
         for _, out := range outs {
-            inputs = append(inputs, TxInput{txID, out, []byte{},walletFrom.PublicKey})
+            inputs = append(inputs, TxInput{txID, out, []byte{}, from.PublicKey})
         }
     }
 
     outputs = append(outputs, *NewTXOutput(amount, to))
     if acc > amount {
-        outputs = append(outputs, *NewTXOutput(acc - amount, from)) //change to `from`
+        outputs = append(outputs, *NewTXOutput(acc - amount, fromAddress)) //change back to the sender
     }
 
     tx := Transaction{nil, inputs, outputs}
     tx.SetID()
 
-	bc.SignTransaction(&tx,walletFrom.PrivateKey)
+	if err := bc.SignTransaction(&tx, from.PrivateKey); err != nil {
+		return nil, err
+	}
 
-    return &tx
+    return &tx, nil
 }
 
 func (out *TxOutput) Lock(address []byte) {
@@ -183,6 +201,7 @@ func (tx *Transaction) TrimmedCopy() Transaction{
 	return Transaction{tx.ID, inputs,outputs}
 }
 
+// This function is used to Sign a transaction, and it avoids signing the transaction with PublicKey or Signature set to something
 func (tx *Transaction) Sign(privKey ecdsa.PrivateKey, prevTXs map[string]Transaction){
 	if tx.IsCoinbase(){
 		return 
@@ -192,7 +211,7 @@ func (tx *Transaction) Sign(privKey ecdsa.PrivateKey, prevTXs map[string]Transac
 
 	for inputID,vin:= range txCopy.Vin{
 		prevTx:= prevTXs[hex.EncodeToString(vin.Txid)]
-		txCopy.Vin[inputID].Signature = nil // isn't this thing was nil before ?
+		txCopy.Vin[inputID].Signature = nil
 		txCopy.Vin[inputID].PubKey= prevTx.Vout[vin.Vout].PubKeyHash
 
 		dataToSign := txCopy.Hash()
@@ -208,7 +227,7 @@ func (tx *Transaction) Sign(privKey ecdsa.PrivateKey, prevTXs map[string]Transac
 		signature:= append(bufr,bufs...)
 
 		tx.Vin[inputID].Signature=signature
-		txCopy.Vin[inputID].PubKey=nil// how can this accident happn but ?
+		txCopy.Vin[inputID].PubKey=nil// it is here so as to ensure that this Public Key is not used for signing the next vin in case of multiple Vin's (this is inside the loop, so if the loop goes next time, the loop will sign txCopy.Hash() which will include this signature)
 	}
 }
 

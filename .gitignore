@@ -17,6 +17,11 @@ cmd/blockchain-go/blockchain-go
 
 blockchain.db
 /blockchainBin
+/blockchain-go
 /wallet.dat
 *.dat
 *.db
+
+# Chains and wallets built by scripts/ — regenerate with scripts/seed.sh
+/data/
+notes.md

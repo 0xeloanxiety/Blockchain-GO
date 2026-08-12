@@ -1,76 +1,92 @@
 package blockchain
 
 import (
-	"encoding/gob"
 	"bytes"
-	"log"
+	"encoding/gob"
+	"fmt"
 	"os"
+	"sort"
 )
 
-const walletFile="wallet.dat"
+// when no path is given, it acts as a fallback file
+const DefaultWalletFile = "wallet.dat"
 
-type Wallets struct{
+type Wallets struct {
 	Wallets map[string]*Wallet
+	file    string // unexported field, hence gob ignores it
 }
 
-func NewWallets() (*Wallets,error){
-	wallets:=Wallets{}
-	wallets.Wallets= make(map[string]*Wallet)
-
-	err:= wallets.LoadFromFile(walletFile)
-	return &wallets,err
+// NewWallets loads the wallet set stored at file. A missing file is not an error: it yields an empty set that Save will create.
+func NewWallets(file string) (*Wallets, error) {
+	if file == "" {
+		file = DefaultWalletFile
+	}
+	ws := &Wallets{Wallets: make(map[string]*Wallet), file: file}
+	if err := ws.load(); err != nil {
+		return nil, err
+	}
+	return ws, nil
 }
 
-func (ws *Wallets) CreateWallet() string{
-	wallet:= NewWallet()
-	address:=string(wallet.GetAddress())
+func (ws *Wallets) File() string { return ws.file }
 
-	ws.Wallets[address]=wallet
+func (ws *Wallets) CreateWallet() string {
+	wallet := NewWallet()
+	address := string(wallet.GetAddress())
+
+	ws.Wallets[address] = wallet
 	return address
 }
 
-func (ws *Wallets) GetWallet(address string)Wallet{
-	return *ws.Wallets[address]
+func (ws *Wallets) GetWallet(address string) (*Wallet, error) {
+	wallet, ok := ws.Wallets[address]
+	if !ok {
+		return nil, fmt.Errorf("no wallet for address %s in %s", address, ws.file)
+	}
+	return wallet, nil
 }
 
-func (ws *Wallets) GetAddresses()[]string{
-	var addresses []string
-	for address:= range ws.Wallets{
-		addresses=append(addresses,address)
+// GetAddresses returns every address in the set, sorted so that repeated runs
+// list them in the same order.
+func (ws *Wallets) GetAddresses() []string {
+	addresses := make([]string, 0, len(ws.Wallets))
+	for address := range ws.Wallets {
+		addresses = append(addresses, address)
 	}
-
+	sort.Strings(addresses)
 	return addresses
 }
 
-func (ws *Wallets) LoadFromFile(file string)error {
-	if _,err:=os.Stat(file);os.IsNotExist(err){
+func (ws *Wallets) load() error {
+	if _, err := os.Stat(ws.file); os.IsNotExist(err) {
 		return nil
 	}
 
-	fileContent,err:=os.ReadFile(file)
-	if err!=nil{
-		log.Panic(err)
-	}
-	var wallets Wallets
-
-	decoder:=gob.NewDecoder(bytes.NewReader(fileContent))
-	if err:=decoder.Decode(&wallets);err!=nil{
-		log.Panic(err)
+	fileContent, err := os.ReadFile(ws.file)
+	if err != nil {
+		return fmt.Errorf("read %s: %w", ws.file, err)
 	}
 
-	ws.Wallets=wallets.Wallets
+	var decoded Wallets
+	if err := gob.NewDecoder(bytes.NewReader(fileContent)).Decode(&decoded); err != nil {
+		return fmt.Errorf("decode %s: %w", ws.file, err)
+	}
+
+	// first time it will load nothing and decoded.Wallets will be nil
+	if decoded.Wallets != nil {
+		ws.Wallets = decoded.Wallets
+	}
 	return nil
 }
 
-func (ws *Wallets) SaveToFile(file string) {
+// Save writes the set back to the file it was loaded from. The file holds private keys, so it is written owner-only.
+func (ws *Wallets) Save() error {
 	var content bytes.Buffer
-	enc:=gob.NewEncoder(&content)
-
-	if err:= enc.Encode(ws);err!=nil{
-		log.Panic(err)
+	if err := gob.NewEncoder(&content).Encode(ws); err != nil {
+		return fmt.Errorf("encode wallets: %w", err)
 	}
-
-	if err:= os.WriteFile(file,content.Bytes(),0644);err!=nil{
-		log.Panic(err)
+	if err := os.WriteFile(ws.file, content.Bytes(), 0600); err != nil {
+		return fmt.Errorf("write %s: %w", ws.file, err)
 	}
+	return nil
 }
